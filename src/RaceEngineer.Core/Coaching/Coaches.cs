@@ -31,7 +31,9 @@ public static class CoachInput
             ["raceStartLap"] = r.Kind == Laps.LapKind.StandingStart,
         };
         if (r.VsBest is { } b) o["vsBest"] = Comparison(b);
-        if (r.VsPrevious is { } p) o["vsPrevious"] = Comparison(p);
+        // When the previous lap is the PB, the two comparisons are identical: send one.
+        if (r.VsPrevious is { } p && !(r.VsBest is { } b2 && b2.ReferenceLapNumber == p.ReferenceLapNumber && b2.ReferenceLapTime == p.ReferenceLapTime))
+            o["vsPrevious"] = Comparison(p);
         return o;
     }
 
@@ -90,28 +92,41 @@ public sealed class RuleCoach : ICoach
         return $"{t}，{delta}，主要丢在{worst.Name}，{Problem(worst)}。";
     }
 
-    /// <summary>What went wrong, with the fix.</summary>
-    private static string Problem(CornerComparison c)
+    private enum Cause { None, EarlyBrake, LateBrakeSlowApex, SlowApex, LateThrottle }
+
+    /// <summary>The biggest of the measurable mistakes, scaled so ~1.0 means "clearly worth mentioning".</summary>
+    private static Cause Diagnose(CornerComparison c)
     {
-        if (c.BrakePointDelta is <= -5f)
-            return $"刹车早了{SpeechText.Meters(c.BrakePointDelta.Value)}，晚点刹";
-        if (c.BrakePointDelta is >= 5f && c.MinSpeedDelta <= -3f)
-            return $"刹车晚了，弯心慢了{SpeechText.Kmh(c.MinSpeedDelta)}，早点刹";
-        if (c.MinSpeedDelta <= -3f)
-            return $"弯心慢了{SpeechText.Kmh(c.MinSpeedDelta)}，多带点速度";
-        if (c.ThrottlePointDelta is >= 10f)
-            return $"给油晚了{SpeechText.Meters(c.ThrottlePointDelta.Value)}，早点给油";
-        return $"丢了{SpeechText.Gap(c.TimeDelta)}";
+        var scores = new List<(Cause cause, float score)>
+        {
+            (Cause.EarlyBrake, MathF.Max(0, -(c.BrakePointDelta ?? 0)) / 8f),
+            (Cause.LateBrakeSlowApex, c.BrakePointDelta is >= 5f ? MathF.Max(0, -c.MinSpeedDelta) / 3f : 0),
+            (Cause.SlowApex, MathF.Max(0, -c.MinSpeedDelta) / 3.5f),
+            (Cause.LateThrottle, MathF.Max(0, c.ThrottlePointDelta ?? 0) / 12f),
+        };
+        var best = scores.MaxBy(x => x.score);
+        return best.score >= 0.6f ? best.cause : Cause.None;
     }
 
-    /// <summary>Just the fix, for "T3 还能 ...".</summary>
-    private static string Action(CornerComparison c)
+    /// <summary>What went wrong, with the fix.</summary>
+    private static string Problem(CornerComparison c) => Diagnose(c) switch
     {
-        if (c.BrakePointDelta is <= -5f) return "再晚点刹";
-        if (c.MinSpeedDelta <= -3f) return "多带点弯速";
-        if (c.ThrottlePointDelta is >= 10f) return "再早点给油";
-        return $"再找{SpeechText.Gap(c.TimeDelta)}";
-    }
+        Cause.EarlyBrake => $"刹车早了{SpeechText.Meters(c.BrakePointDelta!.Value)}，晚点刹",
+        Cause.LateBrakeSlowApex => $"刹车晚了，弯心慢了{SpeechText.Kmh(c.MinSpeedDelta)}，早点刹",
+        Cause.SlowApex => $"弯心慢了{SpeechText.Kmh(c.MinSpeedDelta)}，多带点速度",
+        Cause.LateThrottle => $"给油晚了{SpeechText.Meters(c.ThrottlePointDelta!.Value)}，早点给油",
+        _ => $"丢了{SpeechText.Gap(c.TimeDelta)}",
+    };
+
+    /// <summary>Just the fix, for "T3 还能 ...".</summary>
+    private static string Action(CornerComparison c) => Diagnose(c) switch
+    {
+        Cause.EarlyBrake => "再晚点刹",
+        Cause.LateBrakeSlowApex => "早点刹，多带弯速",
+        Cause.SlowApex => "多带点弯速",
+        Cause.LateThrottle => "再早点给油",
+        _ => $"再找{SpeechText.Gap(c.TimeDelta)}",
+    };
 }
 
 public sealed record AiSettings

@@ -10,7 +10,7 @@ namespace RaceEngineer.Forza;
 public sealed class ForzaMotorsportSource : IDataSource
 {
     private readonly Func<CancellationToken, IAsyncEnumerable<RawPacket>> _packets;
-    private readonly PacketRecordingWriter? _recorder;
+    private readonly Action<RawPacket>? _onRawPacket;
 
     public string GameId => ForzaFrameMapper.GameId;
 
@@ -18,14 +18,15 @@ public sealed class ForzaMotorsportSource : IDataSource
     public long RejectedPackets { get; private set; }
     public long ReceivedPackets { get; private set; }
 
-    public ForzaMotorsportSource(Func<CancellationToken, IAsyncEnumerable<RawPacket>> packets, PacketRecordingWriter? recorder = null)
+    /// <param name="onRawPacket">Sees every datagram before parsing (used for recording).</param>
+    public ForzaMotorsportSource(Func<CancellationToken, IAsyncEnumerable<RawPacket>> packets, Action<RawPacket>? onRawPacket = null)
     {
         _packets = packets;
-        _recorder = recorder;
+        _onRawPacket = onRawPacket;
     }
 
-    public static ForzaMotorsportSource FromUdp(int port, IPEndPoint? forwardTo = null, PacketRecordingWriter? recorder = null) =>
-        new(ct => ReceiveUdp(port, forwardTo, ct), recorder);
+    public static ForzaMotorsportSource FromUdp(int port, IPEndPoint? forwardTo = null, Action<RawPacket>? onRawPacket = null) =>
+        new(ct => ReceiveUdp(port, forwardTo, ct), onRawPacket);
 
     public static ForzaMotorsportSource FromRecording(string path, double speed) =>
         new(ct => ReadRecording(path, speed, ct));
@@ -36,7 +37,7 @@ public sealed class ForzaMotorsportSource : IDataSource
         await foreach (var raw in _packets(ct).WithCancellation(ct))
         {
             ReceivedPackets++;
-            _recorder?.Write(raw);
+            _onRawPacket?.Invoke(raw);
             if (!ForzaPacketParser.TryParse(raw.Data, out var packet))
             {
                 RejectedPackets++;

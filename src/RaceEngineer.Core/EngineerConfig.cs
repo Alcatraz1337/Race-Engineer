@@ -16,10 +16,10 @@ public sealed record SpeechSettings
     public string Engine { get; init; } = "kokoro";
     /// <summary>0–1.</summary>
     public float Volume { get; init; } = 0.9f;
-    /// <summary>Kokoro speaker id (Chinese voices). See README.</summary>
-    public int KokoroSpeakerId { get; init; } = 50;
+    /// <summary>Kokoro v1.1 speaker id: 3–57 Chinese female, 58–102 Chinese male. See README.</summary>
+    public int KokoroSpeakerId { get; init; } = 58;
     public float Speed { get; init; } = 1.1f;
-    /// <summary>Model folder; empty = %LOCALAPPDATA%\RaceEngineer\models\kokoro-multi-lang-v1_0.</summary>
+    /// <summary>Model folder; empty = %LOCALAPPDATA%\RaceEngineer\models\kokoro-int8-multi-lang-v1_1.</summary>
     public string KokoroModelDir { get; init; } = "";
     public int CpuThreads { get; init; } = 2;
 }

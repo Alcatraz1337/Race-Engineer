@@ -6,6 +6,14 @@ public interface ISpeaker
     Task SpeakAsync(string text, CancellationToken ct);
 }
 
+/// <summary>A speaker that can synthesize ahead of time, so playback starts instantly on the next straight.</summary>
+public interface IPreparingSpeaker : ISpeaker
+{
+    Task PrepareAsync(string text);
+    /// <summary>Exact audio length once prepared; null while still synthesizing.</summary>
+    TimeSpan? PreparedDuration(string text);
+}
+
 public enum SpeechPriority
 {
     Info = 0,
@@ -64,6 +72,11 @@ public sealed class AnnouncementScheduler(ISpeaker speaker, SchedulerSettings? s
             _queue.RemoveAll(x => x.Kind == u.Kind);
             _queue.Add(u);
         }
+        if (speaker is IPreparingSpeaker p)
+        {
+            p.PrepareAsync(u.Text).ContinueWith(t => Log?.Invoke($"Speech synthesis failed: {t.Exception?.GetBaseException().Message}"),
+                TaskContinuationOptions.OnlyOnFaulted);
+        }
     }
 
     /// <summary>
@@ -104,7 +117,14 @@ public sealed class AnnouncementScheduler(ISpeaker speaker, SchedulerSettings? s
             TrySpeak(_ => true);
     }
 
-    public float Duration(Utterance u) => u.Text.Length * _s.SecondsPerChar + 0.3f;
+    /// <summary>Real audio length when the speaker has prepared it, otherwise an estimate.</summary>
+    public float Duration(Utterance u) =>
+        speaker is IPreparingSpeaker p && p.PreparedDuration(u.Text) is { } d
+            ? (float)d.TotalSeconds
+            : u.Text.Length * _s.SecondsPerChar + 0.3f;
+
+    /// <summary>Not ready while a preparing speaker is still synthesizing (we'd start late and talk into a corner).</summary>
+    private bool Ready(Utterance u) => speaker is not IPreparingSpeaker p || p.PreparedDuration(u.Text) is not null;
 
     private void TrySpeak(Func<Utterance, bool> fits)
     {
@@ -115,7 +135,7 @@ public sealed class AnnouncementScheduler(ISpeaker speaker, SchedulerSettings? s
             var now = _now();
             _queue.RemoveAll(u => u.IsStale(now));
             next = _queue.OrderByDescending(u => u.Priority).ThenBy(u => u.CreatedAt).FirstOrDefault();
-            if (next is null || !fits(next)) return;
+            if (next is null || !Ready(next) || !fits(next)) return;
             _queue.Remove(next);
             _speaking = true;
         }

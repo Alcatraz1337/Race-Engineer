@@ -85,6 +85,44 @@ public class SchedulerTests
     }
 }
 
+public class PreparingSchedulerTests
+{
+    private sealed class SlowSynth : IPreparingSpeaker
+    {
+        public readonly TaskCompletionSource Ready = new();
+        public bool Prepared => Ready.Task.IsCompleted;
+        public List<string> Said { get; } = [];
+        public Task PrepareAsync(string text) => Ready.Task;
+        public TimeSpan? PreparedDuration(string text) => Prepared ? TimeSpan.FromSeconds(20) : null;
+        public Task SpeakAsync(string text, CancellationToken ct) { Said.Add(text); return Task.CompletedTask; }
+    }
+
+    private static TelemetryFrame Frame(long ts, float speed) => new()
+    {
+        Game = "t", TimestampMs = ts, LapDistance = 0, Position = Vector3.Zero, SpeedKmh = speed, Throttle = 1,
+        Brake = 0, Steer = 0, Gear = 4, Rpm = 0, TireTempC = default, LapNumber = 1, Car = default, TrackId = 0,
+    };
+
+    [Fact]
+    public async Task Waits_for_synthesis_and_uses_real_duration()
+    {
+        var speaker = new SlowSynth();
+        var s = new AnnouncementScheduler(speaker);
+        s.Enqueue(new Utterance("短句", SpeechPriority.Coach, "coach", DateTime.UtcNow, TimeSpan.FromMinutes(1)));
+        s.OnFrame(Frame(0, 180), 2000);  // room for the estimate (~0.7 s) but audio not ready
+        await Task.Delay(20);
+        Assert.Empty(speaker.Said);
+
+        speaker.Ready.SetResult();
+        s.OnFrame(Frame(16, 180), 600);  // 20 s of real audio at 50 m/s needs 1060 m: wait
+        await Task.Delay(20);
+        Assert.Empty(speaker.Said);
+        s.OnFrame(Frame(32, 181), 1500);
+        await Task.Delay(20);
+        Assert.Single(speaker.Said);
+    }
+}
+
 public class StrategyTests
 {
     private static CompletedLap Lap(float fuelStart, float fuelEnd, float wear = 0.1f) => new()

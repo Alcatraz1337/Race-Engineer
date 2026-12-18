@@ -74,6 +74,14 @@ public class CoachTests
     }
 
     [Fact]
+    public void Rule_coach_picks_the_biggest_cause()
+    {
+        // 8 m early braking is real, but 34 m late on the throttle is the bigger story.
+        Assert.Contains("给油晚了35米",
+            RuleCoach.Advise(Report(100, Cmp(1f, new CornerComparison(5, 1f, -8f, 1f, 34f, 70, 69)))));
+    }
+
+    [Fact]
     public void Rule_coach_praises_new_pb_and_falls_back_to_previous()
     {
         Assert.StartsWith("新最佳，1:39.8，快了2成", RuleCoach.Advise(Report(99.8f, Cmp(-0.2f), newPb: true)));

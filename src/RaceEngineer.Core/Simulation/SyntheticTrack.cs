@@ -271,3 +271,30 @@ public sealed class SyntheticTrack
         }
     }
 }
+
+/// <summary>A believable practice stint: a driver who varies a corner or two each lap.</summary>
+public static class SimulatedStint
+{
+    public static IEnumerable<TelemetryFrame> Frames(int laps, int seed = 1, int trackId = 9001)
+    {
+        var track = SyntheticTrack.Default();
+        var rng = new Random(seed);
+        var profiles = new List<SyntheticTrack.Profile>();
+        for (var i = 0; i < laps; i++)
+        {
+            var styles = Enumerable.Range(0, track.CornerCount).Select(_ => new SyntheticTrack.CornerStyle(
+                BrakeDecel: 14f - (float)rng.NextDouble() * 1.5f,
+                MinSpeedFactor: 1f - (float)rng.NextDouble() * 0.02f)).ToArray();
+            // One clear mistake per lap.
+            var c = rng.Next(track.CornerCount);
+            styles[c] = rng.Next(3) switch
+            {
+                0 => styles[c] with { BrakeDecel = 9f },
+                1 => styles[c] with { MinSpeedFactor = 0.9f },
+                _ => styles[c] with { ThrottleDelay = 35f },
+            };
+            profiles.Add(track.DriveLap(styles));
+        }
+        return track.GenerateFrames(profiles, new CarIdentity(2024, 4, 800), trackId);
+    }
+}
