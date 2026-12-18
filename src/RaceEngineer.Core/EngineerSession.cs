@@ -1,0 +1,252 @@
+using RaceEngineer.Core.Analysis;
+using RaceEngineer.Core.Coaching;
+using RaceEngineer.Core.Laps;
+using RaceEngineer.Core.Speech;
+using RaceEngineer.Core.Storage;
+using RaceEngineer.Core.Strategy;
+
+namespace RaceEngineer.Core;
+
+public sealed record CornerLine(string Name, float TimeDelta, string Note);
+
+/// <summary>Everything the overlay shows. Immutable snapshot.</summary>
+public sealed record OverlayState
+{
+    public string Status { get; init; } = "等待遥测…";
+    public bool Receiving { get; init; }
+    public string? Combo { get; init; }
+    public int? LapNumber { get; init; }
+    public float? LastLapTime { get; init; }
+    public float? DeltaPrevious { get; init; }
+    public float? DeltaBest { get; init; }
+    public float? PersonalBest { get; init; }
+    public bool LastLapWasPersonalBest { get; init; }
+    public IReadOnlyList<CornerLine> TopCorners { get; init; } = [];
+    public string? Advice { get; init; }
+    public string? AdviceSource { get; init; }
+    public float? FuelLaps { get; init; }
+    public TireQuad? TireTempC { get; init; }
+    public TireQuad? TireWear { get; init; }
+}
+
+/// <summary>
+/// The whole engineer: frames → laps → analysis → coach → scheduler/TTS, plus strategy and overlay state.
+/// Front-ends (tray app, CLI) just provide a data source, a speaker and listen to <see cref="StateChanged"/>.
+/// </summary>
+public sealed class EngineerSession
+{
+    private readonly IDataSource _source;
+    private readonly LapCoordinator _coordinator;
+    private readonly LapRecorder _laps;
+    private readonly ICoach _coach;
+    private readonly StrategyMonitor _strategy;
+    private readonly Lock _stateLock = new();
+    private OverlayState _state = new();
+    private TrackLocator? _locator;
+    private ComboKey? _locatorCombo;
+    private volatile bool _locatorDirty;
+    private ComboKey? _currentCombo;
+    private long _lastUiUpdateMs;
+    private DateTime _lastFrameAt = DateTime.MinValue;
+
+    public AnnouncementScheduler Scheduler { get; }
+
+    public event Action<OverlayState>? StateChanged;
+    public event Action<LapReport>? LapAnalyzed;
+    public event Action<CompletedLap>? LapCompleted;
+    public event Action<CoachAdvice, LapReport>? AdviceReady;
+
+    public EngineerSession(IDataSource source, IReferenceStore store, ICoach coach, ISpeaker speaker, EngineerConfig config,
+        Func<DateTime>? clock = null)
+    {
+        _source = source;
+        _coordinator = new LapCoordinator(store, config.Analysis);
+        _laps = new LapRecorder(_coordinator.TrackLength);
+        _coach = coach;
+        _strategy = new StrategyMonitor(config.Strategy);
+        Scheduler = new AnnouncementScheduler(speaker, config.Scheduler, clock) { Enabled = config.Speech.Enabled };
+        Scheduler.Log += Log.Warn;
+        Scheduler.Spoken += u => Log.Info($"Speaking [{u.Kind}]: {u.Text}");
+        _coordinator.ReferenceChanged += _ => _locatorDirty = true;
+    }
+
+    public OverlayState State { get { lock (_stateLock) return _state; } }
+
+    /// <summary>Wait for coaching tasks in flight (used by offline replay).</summary>
+    public List<Task> PendingCoaching { get; } = [];
+
+    public bool DeleteCurrentPersonalBest()
+    {
+        if (_currentCombo is not { } combo) return false;
+        var ok = _coordinator.DeletePersonalBest(combo);
+        if (ok)
+        {
+            Log.Info($"Deleted personal best for {combo}");
+            Update(s => s with { PersonalBest = null, Status = "已删除这条个人最佳" });
+        }
+        return ok;
+    }
+
+    public async Task RunAsync(CancellationToken ct)
+    {
+        using var tickCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var ticker = TickLoop(tickCts.Token);
+        try
+        {
+            await foreach (var f in _source.ReadFramesAsync(ct))
+                OnFrame(f);
+        }
+        finally
+        {
+            tickCts.Cancel();
+            try { await ticker; } catch (OperationCanceledException) { }
+        }
+    }
+
+    private async Task TickLoop(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        while (await timer.WaitForNextTickAsync(ct))
+        {
+            Scheduler.Tick();
+            if (State.Receiving && (DateTime.UtcNow - _lastFrameAt).TotalSeconds > 2)
+                Update(s => s with { Receiving = false, Status = "无遥测（菜单/暂停，或未开启 Data Out）" });
+        }
+    }
+
+    public void OnFrame(TelemetryFrame f)
+    {
+        _lastFrameAt = DateTime.UtcNow;
+        if (_currentCombo != f.Combo)
+        {
+            _currentCombo = f.Combo;
+            Log.Info($"Combo {f.Combo}");
+            var pb = _coordinator.LiveReference(f.Combo);
+            Update(s => s with { Combo = f.Combo.ToString(), PersonalBest = pb?.LapTime });
+        }
+
+        _strategy.OnFrame(f);
+        if (_laps.Add(f) is { } lap)
+            OnLap(lap);
+
+        if (_locatorDirty || _locatorCombo != f.Combo)
+        {
+            _locatorDirty = false;
+            _locatorCombo = f.Combo;
+            var reference = _coordinator.LiveReference(f.Combo);
+            _locator = reference is null ? null : new TrackLocator(reference, _coordinator.CornerMap(f.Combo));
+        }
+        var toNext = _locator?.Locate(f.Position, f.LapNumber).ToNextEntry;
+        Scheduler.OnFrame(f, toNext);
+
+        if (f.TimestampMs - _lastUiUpdateMs >= 250 || f.TimestampMs < _lastUiUpdateMs)
+        {
+            _lastUiUpdateMs = f.TimestampMs;
+            Update(s => s with
+            {
+                Receiving = true,
+                Status = s.Receiving ? s.Status : "接收中",
+                LapNumber = f.LapNumber,
+                TireTempC = f.TireTempC,
+                TireWear = f.TireWear,
+                FuelLaps = _strategy.FuelLapsRemaining,
+            });
+        }
+    }
+
+    private void OnLap(CompletedLap lap)
+    {
+        LapCompleted?.Invoke(lap);
+        Log.Info($"Lap {lap.Trace.LapNumber} {lap.Trace.LapTime:F3}s {lap.Kind} len {lap.Trace.Length:F0}m problems [{string.Join(",", lap.Problems)}]");
+
+        foreach (var w in _strategy.OnLapCompleted(lap))
+            Scheduler.Enqueue(new Utterance(w, SpeechPriority.Warning, "strategy:" + w, DateTime.UtcNow, TimeSpan.FromMinutes(3)));
+
+        LapReport? report;
+        try
+        {
+            report = _coordinator.OnLapCompleted(lap);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Lap analysis failed", ex);
+            return;
+        }
+
+        if (report is null)
+        {
+            Update(s => s with
+            {
+                LastLapTime = lap.Trace.LapTime,
+                DeltaBest = null, DeltaPrevious = null, TopCorners = [],
+                Status = $"第 {lap.Trace.LapNumber} 圈不计（{Describe(lap)}）",
+            });
+            return;
+        }
+
+        LapAnalyzed?.Invoke(report);
+        var primary = report.Primary;
+        Update(s => s with
+        {
+            LastLapTime = report.LapTime,
+            DeltaBest = report.VsBest?.Delta,
+            DeltaPrevious = report.VsPrevious?.Delta,
+            PersonalBest = _coordinator.LiveReference(report.Combo)?.LapTime ?? s.PersonalBest,
+            LastLapWasPersonalBest = report.IsNewPersonalBest || report.IsFirstReference,
+            TopCorners = primary is null ? [] : CoachInput.TopLosses(primary).Select(ToLine).ToList(),
+            Status = "接收中",
+        });
+
+        var task = Task.Run(async () =>
+        {
+            try
+            {
+                var advice = await _coach.AdviseAsync(report, CancellationToken.None);
+                if (advice is null) return;
+                Log.Info($"Advice ({advice.Source}): {advice.Text}");
+                Scheduler.Enqueue(new Utterance(advice.Text, SpeechPriority.Coach, "coach", DateTime.UtcNow, TimeSpan.FromSeconds(90)));
+                Update(s => s with { Advice = advice.Text, AdviceSource = advice.Source });
+                AdviceReady?.Invoke(advice, report);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Coach failed", ex);
+            }
+        });
+        lock (PendingCoaching) PendingCoaching.Add(task);
+    }
+
+    private static string Describe(CompletedLap lap)
+    {
+        if (lap.Kind == LapKind.Partial) return "不完整";
+        return string.Join("，", lap.Problems.Select(p => p switch
+        {
+            "rewind" => "用了倒带",
+            "gap" => "中途暂停",
+            "teleport" => "重置位置",
+            "distance" => "距离不对",
+            "no-time" => "没有圈速",
+            _ => p,
+        }));
+    }
+
+    public static CornerLine ToLine(CornerComparison c)
+    {
+        var notes = new List<string>();
+        if (c.BrakePointDelta is { } b && MathF.Abs(b) >= 5) notes.Add(b < 0 ? $"早刹{-b:F0}m" : $"晚刹{b:F0}m");
+        if (MathF.Abs(c.MinSpeedDelta) >= 2) notes.Add($"弯速{c.MinSpeedDelta:+0;-0}");
+        if (c.ThrottlePointDelta is { } t && MathF.Abs(t) >= 8) notes.Add(t > 0 ? $"晚给油{t:F0}m" : $"早给油{-t:F0}m");
+        return new CornerLine(c.Name, c.TimeDelta, string.Join(" ", notes));
+    }
+
+    private void Update(Func<OverlayState, OverlayState> change)
+    {
+        OverlayState s;
+        lock (_stateLock)
+        {
+            _state = change(_state);
+            s = _state;
+        }
+        StateChanged?.Invoke(s);
+    }
+}

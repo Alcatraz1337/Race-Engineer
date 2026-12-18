@@ -1,0 +1,267 @@
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using RaceEngineer.Core.Analysis;
+
+namespace RaceEngineer.Core.Coaching;
+
+public sealed record CoachAdvice(string Text, string Source);
+
+public interface ICoach
+{
+    Task<CoachAdvice?> AdviseAsync(LapReport report, CancellationToken ct);
+}
+
+/// <summary>Compact JSON of a lap for the AI: only the costliest corners, rounded numbers.</summary>
+public static class CoachInput
+{
+    public const int MaxCorners = 3;
+
+    public static JsonObject Build(LapReport r)
+    {
+        var o = new JsonObject
+        {
+            ["lap"] = r.LapNumber,
+            ["lapTime"] = SpeechText.LapTime(r.LapTime),
+            ["newPersonalBest"] = r.IsNewPersonalBest,
+            ["tiedPersonalBest"] = r.TiedPersonalBest,
+            ["raceStartLap"] = r.Kind == Laps.LapKind.StandingStart,
+        };
+        if (r.VsBest is { } b) o["vsBest"] = Comparison(b);
+        if (r.VsPrevious is { } p) o["vsPrevious"] = Comparison(p);
+        return o;
+    }
+
+    public static IEnumerable<CornerComparison> TopLosses(LapComparison c) =>
+        c.WorstFirst.Where(x => x.TimeDelta >= 0.03f).Take(MaxCorners);
+
+    private static JsonObject Comparison(LapComparison c)
+    {
+        var corners = new JsonArray();
+        foreach (var x in TopLosses(c))
+        {
+            var j = new JsonObject
+            {
+                ["corner"] = x.Name,
+                ["timeLost"] = Math.Round(x.TimeDelta, 2),
+                ["minSpeedKmh"] = Math.Round(x.MinSpeedDelta, 0),
+            };
+            if (x.BrakePointDelta is { } bp) j["brakePointM"] = Math.Round(bp, 0);
+            if (x.ThrottlePointDelta is { } tp) j["fullThrottleM"] = Math.Round(tp, 0);
+            corners.Add(j);
+        }
+        return new JsonObject { ["delta"] = Math.Round(c.Delta, 2), ["corners"] = corners };
+    }
+}
+
+/// <summary>Deterministic template coach: the fallback when the AI is slow, offline or makes things up.</summary>
+public sealed class RuleCoach : ICoach
+{
+    public Task<CoachAdvice?> AdviseAsync(LapReport r, CancellationToken ct) =>
+        Task.FromResult<CoachAdvice?>(new CoachAdvice(Advise(r), "rule"));
+
+    public static string Advise(LapReport r)
+    {
+        var t = SpeechText.LapTime(r.LapTime);
+        if (r.IsNewPersonalBest && r.VsBest is { } vb)
+        {
+            var tip = CoachInput.TopLosses(vb).FirstOrDefault();
+            return tip is null
+                ? $"新最佳，{t}，快了{SpeechText.Gap(vb.Delta)}，保持这个节奏。"
+                : $"新最佳，{t}，快了{SpeechText.Gap(vb.Delta)}。{tip.Name}还能{Action(tip)}。";
+        }
+        if (r.TiedPersonalBest)
+            return $"{t}，追平最佳，保持住。";
+        if (r.IsFirstReference)
+            return $"{t}，已存为参考圈，下圈开始对比。";
+
+        var cmp = r.Primary;
+        if (cmp is null)
+            return $"{t}，下圈开始对比。";
+
+        var refName = r.VsBest is not null ? "最佳" : "上圈";
+        var delta = cmp.Delta >= 0 ? $"比{refName}慢{SpeechText.Gap(cmp.Delta)}" : $"比{refName}快{SpeechText.Gap(cmp.Delta)}";
+        var worst = CoachInput.TopLosses(cmp).FirstOrDefault(c => c.TimeDelta >= 0.05f);
+        if (worst is null)
+            return $"{t}，{delta}，没有明显丢时间的弯。";
+        return $"{t}，{delta}，主要丢在{worst.Name}，{Problem(worst)}。";
+    }
+
+    /// <summary>What went wrong, with the fix.</summary>
+    private static string Problem(CornerComparison c)
+    {
+        if (c.BrakePointDelta is <= -5f)
+            return $"刹车早了{SpeechText.Meters(c.BrakePointDelta.Value)}，晚点刹";
+        if (c.BrakePointDelta is >= 5f && c.MinSpeedDelta <= -3f)
+            return $"刹车晚了，弯心慢了{SpeechText.Kmh(c.MinSpeedDelta)}，早点刹";
+        if (c.MinSpeedDelta <= -3f)
+            return $"弯心慢了{SpeechText.Kmh(c.MinSpeedDelta)}，多带点速度";
+        if (c.ThrottlePointDelta is >= 10f)
+            return $"给油晚了{SpeechText.Meters(c.ThrottlePointDelta.Value)}，早点给油";
+        return $"丢了{SpeechText.Gap(c.TimeDelta)}";
+    }
+
+    /// <summary>Just the fix, for "T3 还能 ...".</summary>
+    private static string Action(CornerComparison c)
+    {
+        if (c.BrakePointDelta is <= -5f) return "再晚点刹";
+        if (c.MinSpeedDelta <= -3f) return "多带点弯速";
+        if (c.ThrottlePointDelta is >= 10f) return "再早点给油";
+        return $"再找{SpeechText.Gap(c.TimeDelta)}";
+    }
+}
+
+public sealed record AiSettings
+{
+    public string BaseUrl { get; init; } = "https://ai-gateway.vercel.sh/v1";
+    public string Model { get; init; } = "anthropic/claude-haiku-5.5";
+    public double TimeoutSeconds { get; init; } = 4;
+    public int MaxChars { get; init; } = 60;
+}
+
+/// <summary>Calls an OpenAI-compatible chat endpoint (Vercel AI Gateway) and validates the reply against the data.</summary>
+public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<string?> apiKey) : ICoach
+{
+    public const string SystemPrompt = """
+        你是赛车车队的无线电工程师。车手刚跑完一圈，你用中文给一句简短反馈，会被语音播报。
+        规则：
+        - 一到两句，总共不超过40个汉字。
+        - 只能引用输入JSON里出现的弯道编号和数字，不得编造任何数据里没有的事。
+        - 挑最值得改的一两处，给具体动作，比如"晚点刹""早点给油""弯心多带点速度"。
+        - 时间差用"慢4成""快2成""慢1.2秒"这种说法；圈速照抄 lapTime；数字用阿拉伯数字；弯道写成 T4 这种形式。
+        - newPersonalBest 为 true 时简短表扬，再加一句保持或改进建议。raceStartLap 为 true 时是起步圈，别苛责。
+        - 不要说"继续保持""加油"之类的空话，不要客套，不要解释字段。
+        字段含义：delta 本圈减参考圈的秒数（正数=慢）；timeLost 该弯丢的秒数；brakePointM 刹车点差，负数=比参考早刹；
+        minSpeedKmh 弯心最低速度差，负数=比参考慢；fullThrottleM 全油门点差，正数=比参考晚给油。
+        vsBest 是和个人最佳比，vsPrevious 是和上一圈比，有 vsBest 时优先讲 vsBest。
+        只输出要播报的那句话本身。
+        """;
+
+    public async Task<CoachAdvice?> AdviseAsync(LapReport report, CancellationToken ct)
+    {
+        var key = apiKey();
+        if (string.IsNullOrWhiteSpace(key))
+            return null;
+
+        var input = CoachInput.Build(report);
+        var body = new JsonObject
+        {
+            ["model"] = settings.Model,
+            ["max_tokens"] = 150,
+            ["temperature"] = 0.4,
+            ["messages"] = new JsonArray
+            {
+                new JsonObject { ["role"] = "system", ["content"] = SystemPrompt },
+                new JsonObject { ["role"] = "user", ["content"] = input.ToJsonString() },
+            },
+        };
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, settings.BaseUrl.TrimEnd('/') + "/chat/completions")
+        {
+            Content = JsonContent.Create(body),
+        };
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        using var resp = await http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        var text = doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
+        var cleaned = Clean(text);
+        var problem = Validate(cleaned, input, settings.MaxChars);
+        if (problem is not null)
+            throw new InvalidDataException($"AI reply rejected ({problem}): {text}");
+        return new CoachAdvice(cleaned!, "ai");
+    }
+
+    private static string? Clean(string? text) =>
+        text?.Trim().Trim('"', '“', '”', '「', '」').Replace("\n", "").Trim();
+
+    /// <summary>Returns why a reply is unacceptable, or null if it's fine.</summary>
+    public static string? Validate(string? text, JsonObject input, int maxChars)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "empty";
+        if (text.Length > maxChars) return "too long";
+        if (!CjkRegex().IsMatch(text)) return "not chinese";
+
+        var json = input.ToJsonString();
+        var corners = CornerRegex().Matches(json).Select(m => m.Value).ToHashSet();
+        foreach (Match m in CornerRegex().Matches(text))
+            if (!corners.Contains(m.Value))
+                return $"unknown corner {m.Value}";
+
+        var allowed = AllowedNumbers(input).ToList();
+        var lapTimeDigits = NumberRegex().Matches(input["lapTime"]?.GetValue<string>() ?? "").Select(m => m.Value).ToHashSet();
+        var withoutCorners = CornerRegex().Replace(text, "");
+        foreach (Match m in NumberRegex().Matches(withoutCorners))
+        {
+            if (lapTimeDigits.Contains(m.Value)) continue;
+            var x = double.Parse(m.Value, CultureInfo.InvariantCulture);
+            if (x <= 3 && x == Math.Floor(x)) continue; // "两处" "1个弯"
+            if (!allowed.Any(y => Math.Abs(x - y) <= Math.Max(0.06, 0.15 * y)))
+                return $"unsupported number {m.Value}";
+        }
+        return null;
+    }
+
+    private static IEnumerable<double> AllowedNumbers(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                foreach (var kv in o)
+                    foreach (var v in AllowedNumbers(kv.Value)) yield return v;
+                break;
+            case JsonArray a:
+                foreach (var item in a)
+                    foreach (var v in AllowedNumbers(item)) yield return v;
+                break;
+            case JsonValue v when v.TryGetValue<double>(out var d):
+                var abs = Math.Abs(d);
+                yield return abs;
+                if (abs < 1) yield return Math.Round(abs * 10); // "4成"
+                break;
+        }
+    }
+
+    [GeneratedRegex(@"T\d{1,2}")] private static partial Regex CornerRegex();
+    [GeneratedRegex(@"\d+(\.\d+)?")] private static partial Regex NumberRegex();
+    [GeneratedRegex(@"\p{IsCJKUnifiedIdeographs}")] private static partial Regex CjkRegex();
+}
+
+/// <summary>AI first with a hard timeout; rule template whenever the AI fails, times out or is rejected.</summary>
+public sealed class FallbackCoach(ICoach primary, ICoach fallback, TimeSpan timeout, Action<string>? log = null) : ICoach
+{
+    public async Task<CoachAdvice?> AdviseAsync(LapReport report, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var attempt = primary.AdviseAsync(report, cts.Token);
+        // WhenAny so even a primary that ignores cancellation can't hold up the fallback.
+        var finished = await Task.WhenAny(attempt, Task.Delay(timeout, ct));
+        if (finished != attempt)
+        {
+            cts.Cancel();
+            ObserveLater(attempt);
+            log?.Invoke($"AI coach timed out after {timeout.TotalSeconds:0.#}s");
+        }
+        else
+        {
+            try
+            {
+                var advice = await attempt;
+                if (advice is not null)
+                    return advice;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log?.Invoke($"AI coach failed: {ex.Message}");
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        return await fallback.AdviseAsync(report, ct);
+    }
+
+    private static void ObserveLater(Task t) =>
+        t.ContinueWith(x => _ = x.Exception, TaskContinuationOptions.OnlyOnFaulted);
+}

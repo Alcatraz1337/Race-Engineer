@@ -1,0 +1,201 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using RaceEngineer.Core;
+using RaceEngineer.Core.Coaching;
+using RaceEngineer.Core.Laps;
+using RaceEngineer.Core.Simulation;
+using RaceEngineer.Core.Speech;
+using RaceEngineer.Core.Storage;
+using RaceEngineer.Core.Strategy;
+using Style = RaceEngineer.Core.Simulation.SyntheticTrack.CornerStyle;
+
+namespace RaceEngineer.Tests;
+
+internal sealed class RecordingSpeaker : ISpeaker
+{
+    public List<string> Said { get; } = [];
+    public Task SpeakAsync(string text, CancellationToken ct)
+    {
+        lock (Said) Said.Add(text);
+        return Task.CompletedTask;
+    }
+}
+
+public class SchedulerTests
+{
+    private static TelemetryFrame Frame(long ts, float speed, float throttle = 1f, float brake = 0f) => new()
+    {
+        Game = "t", TimestampMs = ts, LapDistance = 0, Position = Vector3.Zero, SpeedKmh = speed, Throttle = throttle,
+        Brake = brake, Steer = 0, Gear = 4, Rpm = 0, TireTempC = default, LapNumber = 1, Car = default, TrackId = 0,
+    };
+
+    private static Utterance U(string text, SpeechPriority p, string kind) =>
+        new(text, p, kind, DateTime.UtcNow, TimeSpan.FromMinutes(1));
+
+    [Fact]
+    public async Task Waits_for_straight_with_room_before_braking()
+    {
+        var speaker = new RecordingSpeaker();
+        var s = new AnnouncementScheduler(speaker);
+        s.Enqueue(U("1:48.3，比最佳慢4成，主要丢在T4。", SpeechPriority.Coach, "coach"));
+
+        s.OnFrame(Frame(0, 150, throttle: 0.2f, brake: 0.8f), 500);   // braking
+        s.OnFrame(Frame(16, 150, throttle: 1f), 100);                  // straight but too close to next corner
+        await Task.Delay(50);
+        Assert.Empty(speaker.Said);
+
+        s.OnFrame(Frame(32, 151, throttle: 1f), 800);                  // plenty of room
+        await Task.Delay(50);
+        Assert.Single(speaker.Said);
+    }
+
+    [Fact]
+    public async Task Without_corner_map_needs_sustained_straight()
+    {
+        var speaker = new RecordingSpeaker();
+        var s = new AnnouncementScheduler(speaker);
+        s.Enqueue(U("x", SpeechPriority.Coach, "coach"));
+        for (var t = 0; t < 900; t += 16) s.OnFrame(Frame(t, 100 + t / 100f), null);
+        await Task.Delay(30);
+        Assert.Empty(speaker.Said);
+        for (var t = 900; t < 1200; t += 16) s.OnFrame(Frame(t, 100 + t / 100f), null);
+        await Task.Delay(30);
+        Assert.Single(speaker.Said);
+    }
+
+    [Fact]
+    public async Task Priority_replacement_and_staleness()
+    {
+        var now = DateTime.UtcNow;
+        var speaker = new RecordingSpeaker();
+        var s = new AnnouncementScheduler(speaker, clock: () => now);
+        s.Enqueue(new Utterance("old coach", SpeechPriority.Coach, "coach", now, TimeSpan.FromSeconds(90)));
+        s.Enqueue(new Utterance("new coach", SpeechPriority.Coach, "coach", now, TimeSpan.FromSeconds(90)));
+        s.Enqueue(new Utterance("fuel", SpeechPriority.Warning, "fuel", now, TimeSpan.FromSeconds(90)));
+        s.Enqueue(new Utterance("stale", SpeechPriority.Info, "info", now.AddMinutes(-5), TimeSpan.FromSeconds(10)));
+        Assert.Equal(3, s.PendingCount);
+
+        s.OnFrame(Frame(0, 2, throttle: 0), null); // parked: anything goes
+        await Task.Delay(30);
+        s.OnFrame(Frame(16, 2, throttle: 0), null);
+        await Task.Delay(30);
+        s.OnFrame(Frame(32, 2, throttle: 0), null);
+        await Task.Delay(30);
+        Assert.Equal(["fuel", "new coach"], speaker.Said);
+    }
+}
+
+public class StrategyTests
+{
+    private static CompletedLap Lap(float fuelStart, float fuelEnd, float wear = 0.1f) => new()
+    {
+        Trace = new LapTrace { Combo = default, LapNumber = 1, LapTime = 100, Points = [] },
+        Kind = LapKind.Flying, Problems = [], FuelAtStart = fuelStart, FuelAtEnd = fuelEnd,
+        TireWearAtEnd = new TireQuad(wear, wear / 2, wear / 2, wear / 2),
+    };
+
+    [Fact]
+    public void Warns_once_per_fuel_level_and_tire_level()
+    {
+        var m = new StrategyMonitor();
+        Assert.Empty(m.OnLapCompleted(Lap(1.0f, 0.8f)));    // 4 laps left
+        Assert.Empty(m.OnLapCompleted(Lap(0.8f, 0.6f)));    // 3
+        Assert.Equal(["燃油还能跑1圈。"], m.OnLapCompleted(Lap(0.6f, 0.39f)));  // 1.9
+        Assert.Empty(m.OnLapCompleted(Lap(0.39f, 0.35f, wear: 0.2f))); // still 1.x after a slow lap: no repeat
+        Assert.Contains("燃油不够跑完这一圈了。", m.OnLapCompleted(Lap(0.35f, 0.12f)));
+        Assert.Equal(["左前胎磨损7成，注意轮胎。"], m.OnLapCompleted(Lap(0.12f, 0.12f, wear: 0.72f)));
+        Assert.Empty(m.OnLapCompleted(Lap(0.12f, 0.12f, wear: 0.75f)));
+    }
+
+    [Fact]
+    public void No_fuel_warning_when_consumption_off() =>
+        Assert.Empty(new StrategyMonitor().OnLapCompleted(Lap(1f, 1f)));
+}
+
+public class StoreTests
+{
+    [Fact]
+    public void Sqlite_round_trips_pb_and_corner_map()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"re-{Guid.NewGuid():N}.db");
+        var combo = new ComboKey("fm8", new CarIdentity(1, 2, 3), 4);
+        var lap = new LapTrace
+        {
+            Combo = combo, LapNumber = 3, LapTime = 101.5f,
+            Points = [new TracePoint(0, 0, new Vector3(1, 2, 3), 100, 1, 0, 3), new TracePoint(2, 0.1f, new Vector3(3, 2, 3), 101, 1, 0, 3)],
+        };
+        try
+        {
+            using (var store = new SqliteReferenceStore(path))
+            {
+                store.SavePersonalBest(lap);
+                store.SaveCornerMap(new Core.Analysis.CornerMap(combo, [new(1, Vector3.One, Vector3.UnitX, Vector3.UnitZ, true)]));
+            }
+            using (var store = new SqliteReferenceStore(path))
+            {
+                var pb = store.GetPersonalBest(combo)!;
+                Assert.Equal(101.5f, pb.LapTime);
+                Assert.Equal(lap.Points, pb.Points);
+                Assert.Equal(2f, store.GetTrackLength(combo with { Car = new CarIdentity(9, 9, 9) }));
+                Assert.Equal(Vector3.UnitX, store.GetCornerMap(combo)!.Corners[0].Apex);
+                Assert.True(store.DeletePersonalBest(combo));
+                Assert.Null(store.GetPersonalBest(combo));
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var f in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) File.Delete(f);
+        }
+    }
+}
+
+public class SessionTests
+{
+    private static readonly SyntheticTrack Track = SyntheticTrack.Default();
+
+    private sealed class ListSource(IEnumerable<TelemetryFrame> frames) : IDataSource
+    {
+        public string GameId => "sim";
+        public async IAsyncEnumerable<TelemetryFrame> ReadFramesAsync([EnumeratorCancellation] CancellationToken ct = default)
+        {
+            foreach (var f in frames)
+            {
+                yield return f;
+                if (f.TimestampMs % 1600 == 0) await Task.Yield();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task End_to_end_session_coaches_each_lap_once_and_tracks_pb()
+    {
+        var ideal = Track.DriveLap();
+        var earlyT1 = Track.DriveLap(Enumerable.Range(0, Track.CornerCount)
+            .Select(i => i == 0 ? new Style(BrakeDecel: 9f) : new Style()).ToArray());
+        var laps = new[] { ideal, earlyT1, ideal, ideal };
+        var frames = Track.GenerateFrames(laps, new CarIdentity(1, 1, 700), 3).ToList();
+
+        var store = new InMemoryReferenceStore();
+        var speaker = new RecordingSpeaker();
+        var session = new EngineerSession(new ListSource(frames), store, new RuleCoach(), speaker, new EngineerConfig());
+        var reports = new List<Core.Analysis.LapReport>();
+        var advice = new List<string>();
+        session.LapAnalyzed += reports.Add;
+        session.AdviceReady += (a, _) => { lock (advice) advice.Add(a.Text); };
+
+        await session.RunAsync(default);
+        await Task.WhenAll(session.PendingCoaching);
+
+        Assert.Equal(3, reports.Count); // the 4th lap never finishes
+        Assert.True(reports[0].IsFirstReference);
+        Assert.Contains("已存为参考圈", advice[0]);
+        Assert.Equal(1, reports[1].VsBest!.WorstFirst.First().Number);
+        Assert.Contains("T1", advice[1]);
+        Assert.Contains("刹车早了", advice[1]);
+        Assert.True(reports[2].TiedPersonalBest);
+        Assert.NotNull(store.GetCornerMap(reports[0].Combo));
+        Assert.Equal(ideal.Time[^1], store.GetPersonalBest(reports[0].Combo)!.LapTime, 3);
+        Assert.Equal(reports[2].LapTime, session.State.LastLapTime);
+    }
+}

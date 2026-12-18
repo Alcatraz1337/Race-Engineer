@@ -1,0 +1,123 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using RaceEngineer.Core.Analysis;
+using RaceEngineer.Core.Coaching;
+using RaceEngineer.Core.Speech;
+using RaceEngineer.Core.Strategy;
+
+namespace RaceEngineer.Core;
+
+public sealed record SpeechSettings
+{
+    public bool Enabled { get; init; } = true;
+    /// <summary>"kokoro" (sherpa-onnx, CPU) or "windows" (built-in voices).</summary>
+    public string Engine { get; init; } = "kokoro";
+    /// <summary>0–1.</summary>
+    public float Volume { get; init; } = 0.9f;
+    /// <summary>Kokoro speaker id (Chinese voices). See README.</summary>
+    public int KokoroSpeakerId { get; init; } = 50;
+    public float Speed { get; init; } = 1.1f;
+    /// <summary>Model folder; empty = %LOCALAPPDATA%\RaceEngineer\models\kokoro-multi-lang-v1_0.</summary>
+    public string KokoroModelDir { get; init; } = "";
+    public int CpuThreads { get; init; } = 2;
+}
+
+public sealed record OverlaySettings
+{
+    public bool Enabled { get; init; } = true;
+    public double Left { get; init; } = 24;
+    public double Top { get; init; } = 120;
+    public double Opacity { get; init; } = 0.85;
+    public double Scale { get; init; } = 1.0;
+    /// <summary>Show/hide overlay.</summary>
+    public string ToggleHotkey { get; init; } = "Ctrl+Alt+O";
+    /// <summary>Switch between click-through and interactive (to drag it or delete the PB).</summary>
+    public string InteractHotkey { get; init; } = "Ctrl+Alt+I";
+}
+
+public sealed record EngineerConfig
+{
+    public int UdpPort { get; init; } = 5300;
+    /// <summary>"host:port" to forward raw packets to (e.g. SimHub). Null = off.</summary>
+    public string? ForwardTo { get; init; }
+    /// <summary>Record every session's raw packets for later replay/tuning.</summary>
+    public bool AutoRecord { get; init; } = true;
+    public AiSettings Ai { get; init; } = new();
+    /// <summary>DPAPI-encrypted (current Windows user) AI Gateway key. Env var AI_GATEWAY_API_KEY overrides.</summary>
+    public string? AiApiKeyProtected { get; init; }
+    public SpeechSettings Speech { get; init; } = new();
+    public OverlaySettings Overlay { get; init; } = new();
+    public StrategySettings Strategy { get; init; } = new();
+    public AnalysisSettings Analysis { get; init; } = new();
+    public SchedulerSettings Scheduler { get; init; } = new();
+    public bool FirstRunShown { get; init; }
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    public static EngineerConfig Load(string? path = null)
+    {
+        path ??= AppPaths.Config;
+        if (!File.Exists(path))
+        {
+            var fresh = new EngineerConfig();
+            fresh.Save(path);
+            return fresh;
+        }
+        return JsonSerializer.Deserialize<EngineerConfig>(File.ReadAllText(path), Json) ?? new EngineerConfig();
+    }
+
+    public void Save(string? path = null) => File.WriteAllText(path ?? AppPaths.Config, JsonSerializer.Serialize(this, Json));
+
+    public string? GetApiKey()
+    {
+        var env = Environment.GetEnvironmentVariable("AI_GATEWAY_API_KEY");
+        if (!string.IsNullOrWhiteSpace(env)) return env;
+        if (string.IsNullOrEmpty(AiApiKeyProtected) || !OperatingSystem.IsWindows()) return null;
+        try
+        {
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(AiApiKeyProtected), null, DataProtectionScope.CurrentUser));
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    public EngineerConfig WithApiKey(string key)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("DPAPI needs Windows.");
+        var blob = ProtectedData.Protect(Encoding.UTF8.GetBytes(key.Trim()), null, DataProtectionScope.CurrentUser);
+        return this with { AiApiKeyProtected = Convert.ToBase64String(blob) };
+    }
+}
+
+/// <summary>Tiny append-only daily log file in %LOCALAPPDATA%\RaceEngineer\logs.</summary>
+public static class Log
+{
+    private static readonly Lock Gate = new();
+    public static event Action<string>? Written;
+
+    public static void Info(string message) => Write("INFO", message);
+    public static void Warn(string message) => Write("WARN", message);
+    public static void Error(string message, Exception? ex = null) => Write("ERROR", ex is null ? message : $"{message}: {ex}");
+
+    private static void Write(string level, string message)
+    {
+        var line = $"{DateTime.Now:HH:mm:ss.fff} {level} {message}";
+        Written?.Invoke(line);
+        try
+        {
+            lock (Gate)
+                File.AppendAllText(Path.Combine(AppPaths.Logs, $"{DateTime.Now:yyyyMMdd}.log"), line + Environment.NewLine);
+        }
+        catch (IOException) { }
+    }
+}
