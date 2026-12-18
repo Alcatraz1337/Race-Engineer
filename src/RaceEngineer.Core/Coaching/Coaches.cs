@@ -70,7 +70,7 @@ public sealed class RuleCoach : ICoach
         var t = SpeechText.LapTime(r.LapTime);
         if (r.IsNewPersonalBest && r.VsBest is { } vb)
         {
-            var tip = CoachInput.TopLosses(vb).FirstOrDefault();
+            var tip = CoachInput.TopLosses(vb).FirstOrDefault(c => Diagnose(c) != Cause.None);
             return tip is null
                 ? $"新最佳，{t}，快了{SpeechText.Gap(vb.Delta)}，保持这个节奏。"
                 : $"新最佳，{t}，快了{SpeechText.Gap(vb.Delta)}。{tip.Name}还能{Action(tip)}。";
@@ -125,7 +125,7 @@ public sealed class RuleCoach : ICoach
         Cause.LateBrakeSlowApex => "早点刹，多带弯速",
         Cause.SlowApex => "多带点弯速",
         Cause.LateThrottle => "再早点给油",
-        _ => $"再找{SpeechText.Gap(c.TimeDelta)}",
+        _ => "再快一点",
     };
 }
 
@@ -159,6 +159,9 @@ public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<s
     {
         var key = apiKey();
         if (string.IsNullOrWhiteSpace(key))
+            return null;
+        // Nothing to compare against (first lap on this combo): no facts to ground the AI, the template is enough.
+        if (report.Primary is null || report.IsFirstReference)
             return null;
 
         var input = CoachInput.Build(report);

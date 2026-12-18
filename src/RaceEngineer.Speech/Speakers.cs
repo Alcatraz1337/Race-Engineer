@@ -46,7 +46,10 @@ public sealed class KokoroSpeaker : IPreparingSpeaker, IDisposable
     public const string DefaultModelFolder = "kokoro-int8-multi-lang-v1_1";
     private const int CacheSize = 32;
 
-    private readonly OfflineTts _tts;
+    private readonly OfflineTtsConfig _config;
+    private readonly Lock _ttsLock = new();
+    private readonly Timer _unloadTimer;
+    private OfflineTts? _tts;
     private readonly SpeechSettings _settings;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, Task<float[]>> _cache = [];
@@ -72,15 +75,48 @@ public sealed class KokoroSpeaker : IPreparingSpeaker, IDisposable
         config.Model.NumThreads = Math.Max(1, settings.CpuThreads);
         config.Model.Provider = "cpu";
         config.RuleFsts = string.Join(",", fsts);
-        _tts = new OfflineTts(config);
-        if (settings.KokoroSpeakerId < 0 || settings.KokoroSpeakerId >= _tts.NumSpeakers)
-            throw new ArgumentOutOfRangeException(nameof(settings), $"Speaker id must be 0..{_tts.NumSpeakers - 1}");
+        _config = config;
+        _unloadTimer = new Timer(_ => Unload());
+
+        var tts = Load();
+        if (settings.KokoroSpeakerId < 0 || settings.KokoroSpeakerId >= tts.NumSpeakers)
+            throw new ArgumentOutOfRangeException(nameof(settings), $"Speaker id must be 0..{tts.NumSpeakers - 1}");
+        ScheduleUnload();
+    }
+
+    /// <summary>The model costs ~300 MB while loaded; we only need it for a few seconds per lap.</summary>
+    private OfflineTts Load()
+    {
+        lock (_ttsLock)
+        {
+            if (_tts is null)
+            {
+                _tts = new OfflineTts(_config);
+                SampleRate = _tts.SampleRate;
+            }
+            return _tts;
+        }
+    }
+
+    private void ScheduleUnload()
+    {
+        if (_settings.KokoroUnloadAfterSeconds > 0)
+            _unloadTimer.Change(TimeSpan.FromSeconds(_settings.KokoroUnloadAfterSeconds), Timeout.InfiniteTimeSpan);
+    }
+
+    private void Unload()
+    {
+        lock (_ttsLock)
+        {
+            _tts?.Dispose();
+            _tts = null;
+        }
     }
 
     public static string ResolveModelDir(SpeechSettings s) =>
         string.IsNullOrWhiteSpace(s.KokoroModelDir) ? Path.Combine(AppPaths.Models, DefaultModelFolder) : s.KokoroModelDir;
 
-    public int SampleRate => _tts.SampleRate;
+    public int SampleRate { get; private set; } = 24000;
 
     /// <summary>Synthesize synchronously (cached).</summary>
     public float[] Synthesize(string displayText) => Prepare(displayText).GetAwaiter().GetResult();
@@ -102,11 +138,12 @@ public sealed class KokoroSpeaker : IPreparingSpeaker, IDisposable
             }
             var task = Task.Factory.StartNew(() =>
             {
-                lock (_tts)
+                lock (_ttsLock)
                 {
-                    var audio = _tts.Generate(text, _settings.Speed, _settings.KokoroSpeakerId);
+                    var audio = Load().Generate(text, _settings.Speed, _settings.KokoroSpeakerId);
                     var samples = audio.Samples;
                     audio.Dispose(); // has Dispose() but doesn't implement IDisposable
+                    ScheduleUnload();
                     return samples;
                 }
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -130,7 +167,7 @@ public sealed class KokoroSpeaker : IPreparingSpeaker, IDisposable
         lock (_cache)
         {
             return _cache.TryGetValue(SpeechText.ForSpeech(text), out var t) && t.IsCompletedSuccessfully
-                ? TimeSpan.FromSeconds(t.Result.Length / (double)_tts.SampleRate)
+                ? TimeSpan.FromSeconds(t.Result.Length / (double)SampleRate)
                 : null;
         }
     }
@@ -144,7 +181,7 @@ public sealed class KokoroSpeaker : IPreparingSpeaker, IDisposable
         try
         {
             var samples = await Prepare(text).WaitAsync(ct);
-            await AudioPlayer.PlayAsync(samples, _tts.SampleRate, _settings.Volume, ct);
+            await AudioPlayer.PlayAsync(samples, SampleRate, _settings.Volume, ct);
         }
         finally
         {
@@ -152,7 +189,11 @@ public sealed class KokoroSpeaker : IPreparingSpeaker, IDisposable
         }
     }
 
-    public void Dispose() => _tts.Dispose();
+    public void Dispose()
+    {
+        _unloadTimer.Dispose();
+        Unload();
+    }
 }
 
 /// <summary>Windows built-in voices (OneCore). Fallback when Kokoro can't load.</summary>

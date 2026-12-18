@@ -86,6 +86,11 @@ public class CoachTests
     {
         Assert.StartsWith("新最佳，1:39.8，快了2成", RuleCoach.Advise(Report(99.8f, Cmp(-0.2f), newPb: true)));
         Assert.Contains("比上圈快3成", RuleCoach.Advise(Report(99.7f, prev: Cmp(-0.3f))));
+        // A marginal corner without a clear cause isn't worth a tip on a PB lap.
+        Assert.Equal("新最佳，1:39.8，快了1成，保持这个节奏。",
+            RuleCoach.Advise(Report(99.8f, Cmp(-0.1f, new CornerComparison(4, 0.04f, 0, -1f, 0, 200, 201)), newPb: true)));
+        Assert.Equal("新最佳，1:39.8，快了1成。T2还能再晚点刹。",
+            RuleCoach.Advise(Report(99.8f, Cmp(-0.1f, new CornerComparison(2, 0.08f, -12f, 0, 0, 90, 90)), newPb: true)));
     }
 
     [Fact]

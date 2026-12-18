@@ -74,3 +74,8 @@ Uncompressed (~72 MB/hour) so a crash mid-session leaves a readable file; reader
 - Tests: source over a recording yields only race-on frames in order.
 
 Each task: write failing tests → implement → `dotnet test` green → commit.
+
+## Status (2026-12-19)
+
+M1 done. The rest of the design (lap recorder, analyzer, coach, TTS, overlay, strategy) was implemented in the same
+session at the user's request ("finish the program") — see README.md for the overall structure.

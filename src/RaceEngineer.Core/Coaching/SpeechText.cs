@@ -24,7 +24,7 @@ public static partial class SpeechText
     {
         var s = MathF.Abs(seconds);
         if (s < 0.05f) return "不到1成";
-        if (s < 0.95f) return $"{MathF.Round(s * 10)}成";
+        if (s < 0.95f) return $"{MathF.Round(s * 10, MidpointRounding.AwayFromZero)}成";
         return $"{s.ToString("0.0", CultureInfo.InvariantCulture)}秒";
     }
 

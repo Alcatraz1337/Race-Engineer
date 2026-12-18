@@ -22,6 +22,8 @@ public sealed record SpeechSettings
     /// <summary>Model folder; empty = %LOCALAPPDATA%\RaceEngineer\models\kokoro-int8-multi-lang-v1_1.</summary>
     public string KokoroModelDir { get; init; } = "";
     public int CpuThreads { get; init; } = 2;
+    /// <summary>Free the Kokoro model (~300 MB) after this many idle seconds; 0 = keep loaded. Reloading takes ~1 s.</summary>
+    public int KokoroUnloadAfterSeconds { get; init; } = 30;
 }
 
 public sealed record OverlaySettings
@@ -29,12 +31,13 @@ public sealed record OverlaySettings
     public bool Enabled { get; init; } = true;
     public double Left { get; init; } = 24;
     public double Top { get; init; } = 120;
-    public double Opacity { get; init; } = 0.85;
+    /// <summary>Panel background opacity (text always stays opaque).</summary>
+    public double Opacity { get; init; } = 0.92;
     public double Scale { get; init; } = 1.0;
     /// <summary>Show/hide overlay.</summary>
-    public string ToggleHotkey { get; init; } = "Ctrl+Alt+O";
+    public string ToggleHotkey { get; init; } = "Ctrl+Shift+F9";
     /// <summary>Switch between click-through and interactive (to drag it or delete the PB).</summary>
-    public string InteractHotkey { get; init; } = "Ctrl+Alt+I";
+    public string InteractHotkey { get; init; } = "Ctrl+Shift+F10";
 }
 
 public sealed record EngineerConfig
@@ -60,6 +63,7 @@ public sealed record EngineerConfig
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, // keep "Ctrl+Shift+F9" readable
     };
 
     public static EngineerConfig Load(string? path = null)
@@ -104,6 +108,8 @@ public static class Log
 {
     private static readonly Lock Gate = new();
     public static event Action<string>? Written;
+    /// <summary>Tests turn this off so they don't write into the real log.</summary>
+    public static bool WriteToFile { get; set; } = true;
 
     public static void Info(string message) => Write("INFO", message);
     public static void Warn(string message) => Write("WARN", message);
@@ -113,6 +119,7 @@ public static class Log
     {
         var line = $"{DateTime.Now:HH:mm:ss.fff} {level} {message}";
         Written?.Invoke(line);
+        if (!WriteToFile) return;
         try
         {
             lock (Gate)

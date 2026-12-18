@@ -1,0 +1,137 @@
+using System.Net;
+using System.Net.Http;
+using RaceEngineer.Core;
+using RaceEngineer.Core.Coaching;
+using RaceEngineer.Core.Recording;
+using RaceEngineer.Core.Speech;
+using RaceEngineer.Core.Storage;
+using RaceEngineer.Forza;
+using RaceEngineer.Speech;
+
+namespace RaceEngineer.App;
+
+/// <summary>Builds and runs one <see cref="EngineerSession"/>; can be restarted after a config change.</summary>
+public sealed class EngineHost : IDisposable
+{
+    private readonly SqliteReferenceStore _store = new(AppPaths.Database);
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private CancellationTokenSource? _cts;
+    private Task? _run;
+    private SessionRecorder? _recorder;
+    private DeferredSpeaker? _speaker;
+
+    public EngineerConfig Config { get; private set; } = EngineerConfig.Load();
+    public EngineerSession? Session { get; private set; }
+
+    public event Action<OverlayState>? StateChanged;
+
+    public void Start()
+    {
+        Config = EngineerConfig.Load();
+        _speaker = new DeferredSpeaker(Config.Speech);
+        var coach = new FallbackCoach(new AiCoach(_http, Config.Ai, Config.GetApiKey), new RuleCoach(),
+            TimeSpan.FromSeconds(Config.Ai.TimeoutSeconds), Log.Warn);
+
+        _recorder = Config.AutoRecord ? new SessionRecorder("fm8") : null;
+        IPEndPoint? forward = string.IsNullOrWhiteSpace(Config.ForwardTo) ? null : IPEndPoint.Parse(Config.ForwardTo);
+        var source = ForzaMotorsportSource.FromUdp(Config.UdpPort, forward, _recorder is null ? null : _recorder.Write);
+
+        Session = new EngineerSession(source, _store, coach, _speaker, Config);
+        Session.StateChanged += s => StateChanged?.Invoke(s);
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
+        var session = Session;
+        _run = Task.Run(async () =>
+        {
+            try
+            {
+                await session.RunAsync(token);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Log.Error("Engine stopped", ex);
+                StateChanged?.Invoke(session.State with { Status = $"引擎出错：{ex.Message}（端口 {Config.UdpPort} 被占用？）" });
+            }
+        });
+        Log.Info($"Engine started: UDP {Config.UdpPort}, AI {(Config.GetApiKey() is null ? "no key (rule templates)" : Config.Ai.Model)}, " +
+                 $"recording {(Config.AutoRecord ? "on" : "off")}, forward {Config.ForwardTo ?? "off"}");
+    }
+
+    public void Restart()
+    {
+        Stop();
+        Start();
+    }
+
+    public void Stop()
+    {
+        _cts?.Cancel();
+        try { _run?.Wait(TimeSpan.FromSeconds(3)); } catch (AggregateException) { }
+        _cts?.Dispose();
+        _cts = null;
+        _recorder?.Dispose();
+        _recorder = null;
+        _speaker?.Dispose();
+        _speaker = null;
+        Session = null;
+    }
+
+    public bool SpeechEnabled
+    {
+        get => Session?.Scheduler.Enabled ?? Config.Speech.Enabled;
+        set
+        {
+            if (Session is not null) Session.Scheduler.Enabled = value;
+            Config = Config with { Speech = Config.Speech with { Enabled = value } };
+            Config.Save();
+        }
+    }
+
+    public void SaveConfig(Func<EngineerConfig, EngineerConfig> change)
+    {
+        Config = change(EngineerConfig.Load());
+        Config.Save();
+    }
+
+    public void Dispose()
+    {
+        Stop();
+        _store.Dispose();
+        _http.Dispose();
+    }
+}
+
+/// <summary>
+/// Loads the TTS engine in the background (Kokoro takes ~1–2 s) so the app starts instantly.
+/// Speech requested before it's ready waits for it.
+/// </summary>
+public sealed class DeferredSpeaker : IPreparingSpeaker, IDisposable
+{
+    private readonly Task<ISpeaker> _inner;
+
+    public DeferredSpeaker(SpeechSettings settings)
+    {
+        _inner = Task.Run(() => SpeakerFactory.Create(settings, Log.Info));
+    }
+
+    public async Task SpeakAsync(string text, CancellationToken ct) => await (await _inner).SpeakAsync(text, ct);
+
+    public async Task PrepareAsync(string text)
+    {
+        if (await _inner is IPreparingSpeaker p) await p.PrepareAsync(text);
+    }
+
+    public TimeSpan? PreparedDuration(string text)
+    {
+        if (!_inner.IsCompletedSuccessfully) return null;
+        // Non-preparing engines (Windows voice) synthesize fast; let the scheduler estimate.
+        return _inner.Result is IPreparingSpeaker p ? p.PreparedDuration(text) : TimeSpan.FromSeconds(text.Length * 0.22 + 0.3);
+    }
+
+    public void Dispose()
+    {
+        if (_inner.IsCompletedSuccessfully) (_inner.Result as IDisposable)?.Dispose();
+        else _inner.ContinueWith(t => (t.Result as IDisposable)?.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
+    }
+}
