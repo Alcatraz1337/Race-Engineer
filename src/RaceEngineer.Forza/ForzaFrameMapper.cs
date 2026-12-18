@@ -1,0 +1,56 @@
+using System.Numerics;
+using RaceEngineer.Core;
+
+namespace RaceEngineer.Forza;
+
+/// <summary>
+/// Converts Forza packets to <see cref="TelemetryFrame"/>. Stateful: Forza only reports cumulative
+/// DistanceTraveled, so lap distance is measured from where the current lap number started.
+/// </summary>
+public sealed class ForzaFrameMapper
+{
+    public const string GameId = "fm8";
+
+    private int _lapNumber = -1;
+    private float _lapStartDistance;
+
+    public TelemetryFrame? Map(in ForzaPacket p)
+    {
+        if (!p.IsRaceOn)
+            return null;
+
+        if (p.LapNumber != _lapNumber)
+        {
+            // First packet of the session on lap 0: the lap started at distance 0.
+            // Otherwise (lap change, or joining mid-session) the lap starts here.
+            _lapStartDistance = _lapNumber < 0 && p.LapNumber == 0 ? 0f : p.DistanceTraveled;
+            _lapNumber = p.LapNumber;
+        }
+
+        return new TelemetryFrame
+        {
+            Game = GameId,
+            TimestampMs = p.TimestampMs,
+            LapDistance = p.DistanceTraveled - _lapStartDistance,
+            Position = new Vector3(p.PositionX, p.PositionY, p.PositionZ),
+            SpeedKmh = p.Speed * 3.6f,
+            Throttle = p.Accel / 255f,
+            Brake = p.Brake / 255f,
+            Steer = Math.Clamp(p.Steer / 127f, -1f, 1f),
+            Gear = p.Gear == 0 ? -1 : p.Gear,
+            Rpm = p.CurrentEngineRpm,
+            TireTempC = new TireQuad(FtoC(p.TireTempFL), FtoC(p.TireTempFR), FtoC(p.TireTempRL), FtoC(p.TireTempRR)),
+            TireWear = p.HasFm8Extension ? new TireQuad(p.TireWearFL, p.TireWearFR, p.TireWearRL, p.TireWearRR) : null,
+            Fuel = p.Fuel,
+            LapNumber = p.LapNumber,
+            RacePosition = p.RacePosition == 0 ? null : p.RacePosition,
+            CurrentLapTime = p.CurrentLap,
+            LastLapTime = p.LastLap > 0 ? p.LastLap : null,
+            BestLapTime = p.BestLap > 0 ? p.BestLap : null,
+            Car = new CarIdentity(p.CarOrdinal, p.CarClass, p.CarPerformanceIndex),
+            TrackId = p.TrackOrdinal,
+        };
+    }
+
+    private static float FtoC(float f) => (f - 32f) * 5f / 9f;
+}
