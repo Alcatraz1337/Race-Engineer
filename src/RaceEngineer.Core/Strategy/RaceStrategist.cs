@@ -56,7 +56,11 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     private bool _boxThisLapSaid;
     private int? _raceLaps;
     private int? _raceLapsCompleted;
-    private bool _skipNextRaceLap;
+    // Race laps are counted from the game lap number: race laps done = LapNumber + 1 - anchor. _markLap is the game
+    // lap in progress at the mark (the anchor, or one before it when marked moving); a lap number below it re-anchors.
+    private int? _raceAnchor, _markLap;
+    private bool? _pendingMarkMoving; // marked before any frame: anchored at the next frame or lap
+    private int? _frameLap;
     private int _lapsCompleted;
     private const int BoxMovedEarlierLaps = 2;
 
@@ -91,8 +95,26 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     {
         var debrief = ResetSession();
         _raceLapsCompleted = 0;
-        _skipNextRaceLap = moving;
+        _raceAnchor = _markLap = null;
+        _pendingMarkMoving = moving;
+        if (_frameLap is { } lap) Anchor(lap);
         return debrief;
+    }
+
+    private void Anchor(int lapInProgress)
+    {
+        var moving = _pendingMarkMoving ?? false;
+        _pendingMarkMoving = null;
+        _markLap = lapInProgress;
+        _raceAnchor = lapInProgress + (moving ? 1 : 0);
+    }
+
+    /// <summary>A restart: the grid lap (game lap 0) is race lap 1.</summary>
+    private void ReanchorToZero(int lapsDone)
+    {
+        _pendingMarkMoving = null;
+        _raceAnchor = _markLap = 0;
+        _raceLapsCompleted = Math.Max(0, lapsDone);
     }
 
     public float? FuelLapsRemaining => _monitor.FuelLapsRemaining;
@@ -117,13 +139,25 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (comboChanged || clockReset)
         {
             debrief = ResetSession();
-            // A new car/track is a new race: the race-start mark goes (a clock reset keeps it).
-            if (comboChanged) _raceLapsCompleted = null;
-            if (comboChanged) { _skipNextRaceLap = false; _lapsCompleted = 0; }
+            _lapsCompleted = 0;
+            if (comboChanged)
+            {
+                // A new car/track is a new race: the race-start mark goes.
+                _raceLapsCompleted = _raceAnchor = _markLap = null;
+                _pendingMarkMoving = null;
+            }
+            // A clock reset after race laps were counted is a restart; right after the press (none counted) the mark stays.
+            else if (_raceLapsCompleted is > 0) ReanchorToZero(0);
             _raceTime = null;
         }
         _combo = f.Combo;
         if (raceTime is not null) _raceTime = raceTime;
+        _frameLap = f.LapNumber;
+        if (_raceLapsCompleted is not null)
+        {
+            if (_pendingMarkMoving is not null) Anchor(f.LapNumber);
+            else if (_markLap is { } mark && f.LapNumber < mark) ReanchorToZero(f.LapNumber);
+        }
 
         _monitor.OnFrame(f);
         _stint.OnFrame(f, corner);
@@ -174,10 +208,11 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         var wetLine = _wet.OnLapCompleted(lap.Trace.LapNumber);
         if (stintLap.Clean) _cleanSinceDebrief++;
         _lapsCompleted = lap.Trace.LapNumber + 1;
-        if (_raceLapsCompleted is { } counted)
+        if (_raceLapsCompleted is not null)
         {
-            if (_skipNextRaceLap) _skipNextRaceLap = false;
-            else _raceLapsCompleted = counted + 1;
+            if (_pendingMarkMoving is not null) Anchor(lap.Trace.LapNumber);
+            // From the lap number, not a count of emitted laps: a lap emitted twice (rewind across the line) counts once.
+            _raceLapsCompleted = Math.Max(0, lap.Trace.LapNumber + 1 - _raceAnchor!.Value);
         }
         _live.OnLapCompleted();
         _liveDue.Clear(); // an unspoken live call is stale now; its threshold is re-checked with current values

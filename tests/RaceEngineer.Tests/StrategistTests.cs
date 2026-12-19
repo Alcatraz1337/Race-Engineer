@@ -1284,13 +1284,60 @@ public class RaceStrategistTests
     }
 
     [Fact]
-    public void Race_start_mark_survives_race_clock_reset()
+    public void Race_start_mark_survives_race_clock_reset_right_after_the_press()
     {
         var r = new RaceStrategist(new StrategySettings(), 105f);
         r.OnFrame(StrategyTestData.Frame(0, raceTime: 600f), null);
+        r.MarkRaceStart(moving: true);
+        r.OnFrame(StrategyTestData.Frame(1000, raceTime: 2f), null); // no race lap counted yet: the mark stays
+        r.OnLapCompleted(StrategyTestData.Lap(0), null);
+        Assert.Equal(0, r.RaceLapsCompleted);
+        r.OnLapCompleted(StrategyTestData.Lap(1), null);
+        Assert.Equal(1, r.RaceLapsCompleted);
+    }
+
+    [Fact]
+    public void Race_restart_counts_race_laps_from_the_restart()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        r.OnFrame(StrategyTestData.Frame(0, raceTime: 10f), null);
         r.MarkRaceStart(moving: false);
-        Run(r, 0, raceTime: 600f);
-        r.OnFrame(StrategyTestData.Frame(500_000, raceTime: 2f), null);
+        for (var n = 0; n < 6; n++) Run(r, n, raceTime: 150f * (n + 1));
+        Assert.Equal(6, r.RaceLapsCompleted);
+        Assert.Equal(7, r.Snapshot()!.RaceLap);
+
+        r.OnFrame(StrategyTestData.Frame(900_000, lap: 0, raceTime: 2f), null); // restart: back on the grid
+        Assert.Equal(0, r.RaceLapsCompleted);
+        Assert.Equal(1, r.Snapshot()!.RaceLap);
+        Assert.Equal("Box in 10 laps, fuel won't make the end.", RunFuel(r, 0, 0.60f).StrategyCall);
+        Assert.Equal(1, r.RaceLapsCompleted);
+        Assert.Equal(2, r.Snapshot()!.RaceLap);
+    }
+
+    [Fact]
+    public void Lap_emitted_twice_counts_once()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        r.OnFrame(StrategyTestData.Frame(0), null);
+        r.MarkRaceStart(moving: false);
+        r.OnLapCompleted(StrategyTestData.Lap(0), null);
+        r.OnLapCompleted(StrategyTestData.Lap(0, kind: LapKind.Partial), null); // rewind across the line
+        Assert.Equal(1, r.RaceLapsCompleted);
+        r.OnLapCompleted(StrategyTestData.Lap(1), null);
+        Assert.Equal(2, r.RaceLapsCompleted);
+    }
+
+    [Fact]
+    public void Lap_number_below_the_mark_reanchors_to_zero()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        r.OnFrame(StrategyTestData.Frame(0, lap: 4), null);
+        r.MarkRaceStart(moving: false);
+        r.OnLapCompleted(StrategyTestData.Lap(4), null);
+        Assert.Equal(1, r.RaceLapsCompleted);
+        r.OnFrame(StrategyTestData.Frame(1000, lap: 0), null);
+        Assert.Equal(0, r.RaceLapsCompleted);
+        r.OnLapCompleted(StrategyTestData.Lap(0), null);
         Assert.Equal(1, r.RaceLapsCompleted);
     }
 
