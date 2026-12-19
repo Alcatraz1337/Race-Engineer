@@ -128,8 +128,9 @@ Decided:
   fires the debrief for the old session if one is due. After a pause debrief, if the driver carries on in the same
   race, history continues and the next debrief covers the whole session. The previous debrief text is replaced.
 - **Debrief now** in the tray stays available at any time. *(A debrief hotkey was discussed, not decided, and is left out.)*
-- `EngineerSession` must see `IsRaceOn = 0` packets as "not racing" (today the mapper drops them silently), so a
-  pause can be told apart from the game being gone.
+- Because the 2-minute rule treats pause, menus and a closed game the same way, the session only needs the time since
+  the last racing frame. It doesn't need to tell `IsRaceOn = 0` packets apart from no packets, so the mapper keeps
+  dropping them.
 
 ## Race length
 
