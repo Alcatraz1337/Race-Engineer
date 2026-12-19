@@ -64,8 +64,7 @@ Short radio-style English. Display text keeps digits; examples (display → spok
 
 - `LapTime`: `1:48.3`, or `48.3s` under a minute.
 - `Gap`: `< 0.05` → `under a tenth`; `< 0.95` → `N tenths` (`1 tenth` singular); else `1.2s`.
-- `Meters`: `<10` → `7m`; `10–19` → `10m` style rounded to 5 (`a dozen metres` is not needed;
-  builder may choose); `≥20` → rounded to 5.
+- `Meters`: under 10 → exact (`7m`); 10 and up → rounded to the nearest 5 (`14` → `15m`).
 - `Kmh`: `5 km/h`.
 - `ForSpeech` (English): `T4` → `turn 4`; `1:48.3` → `one forty-eight point three` (minutes,
   then two-digit seconds read as a number, `1:05.2` → `one oh five point two`); `48.3s` →
