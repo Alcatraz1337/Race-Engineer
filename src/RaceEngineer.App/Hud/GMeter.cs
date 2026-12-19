@@ -11,7 +11,8 @@ namespace RaceEngineer.App.Hud;
 public sealed class GMeter : FrameworkElement
 {
     private const double W = 132, Radius = 44, FullScaleG = 2.0, TrailSeconds = 1.2;
-    private const int TrailCapacity = 128;
+    // FM8 can send ~200 packets/s; this covers the trail length with room to spare.
+    private const int TrailCapacity = 512;
     private static readonly Point Center = new(W / 2, 56);
 
     /// <summary>Pre-built fade steps: index 0 = about to vanish, last = newest.</summary>

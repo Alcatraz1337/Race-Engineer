@@ -41,6 +41,9 @@ public sealed class InputCluster : FrameworkElement
     private int _head, _count;
 
     private HudSample? _last;
+    /// <summary>Last real gear; neutral blips during a shift (~0.1–0.2 s) keep showing it instead of flashing "N".</summary>
+    private (int Gear, long AtMs) _gearHeld = (0, long.MinValue);
+    private const long ShiftBlipMs = 400;
     private float _observedPeakRpm;
     private Color _rpmColor = HudPalette.GreenColor;
     private SolidColorBrush _rpmBrush = HudPalette.Frozen(HudPalette.GreenColor);
@@ -68,24 +71,40 @@ public sealed class InputCluster : FrameworkElement
         }
         _rampBounds = new Rect(Pad, RampBottom - SegMaxH, W - Pad * 2, SegMaxH);
 
-        var cap = (int)(_traceSeconds * 60 * 2);
+        // At most one stored sample per MinSpacingMs, plus headroom.
+        var cap = (int)(_traceSeconds * 1000 / MinSpacingMs) + 64;
         _t = new long[cap];
         _thr = new float[cap];
         _brk = new float[cap];
         _str = new float[cap];
     }
 
+    /// <summary>Stored samples are at least this far apart; closer ones overwrite the newest entry.</summary>
+    private const long MinSpacingMs = 8;
+
     public void Push(in HudSample s)
     {
-        if (_count > 0 && s.TimestampMs < _t[(_head - 1 + _t.Length) % _t.Length])
+        var newest = _count > 0 ? _t[(_head - 1 + _t.Length) % _t.Length] : long.MinValue;
+        if (_count > 0 && s.TimestampMs < newest)
             _count = 0; // rewind or new session: start the trace over
-        _t[_head] = s.TimestampMs;
-        _thr[_head] = s.Throttle;
-        _brk[_head] = s.Brake;
-        _str[_head] = s.Steer;
-        _head = (_head + 1) % _t.Length;
-        _count = Math.Min(_count + 1, _t.Length);
+
+        // The game can send several packets per tick (FM8: ~200/s, often with the same timestamp).
+        // Keep the history time-based so the window always holds the full trace length.
+        int slot;
+        if (_count > 0 && s.TimestampMs - newest < MinSpacingMs)
+            slot = (_head - 1 + _t.Length) % _t.Length;
+        else
+        {
+            slot = _head;
+            _head = (_head + 1) % _t.Length;
+            _count = Math.Min(_count + 1, _t.Length);
+            _t[slot] = s.TimestampMs;
+        }
+        _thr[slot] = s.Throttle;
+        _brk[slot] = s.Brake;
+        _str[slot] = s.Steer;
         _observedPeakRpm = Math.Max(_observedPeakRpm, s.Rpm);
+        if (s.Gear != 0) _gearHeld = (s.Gear, s.TimestampMs);
         _last = s;
     }
 
@@ -94,6 +113,7 @@ public sealed class InputCluster : FrameworkElement
     {
         _last = null;
         _count = 0;
+        _gearHeld = (0, long.MinValue);
     }
 
     public bool Animating => _last is { } s && ShiftNow(s);
@@ -179,11 +199,11 @@ public sealed class InputCluster : FrameworkElement
         for (; start < _count - 1; start++)
             if (newest - _t[Index(start + 1)] < spanMs) break;
 
-        dc.DrawGeometry(HudPalette.ThrottleFill, null, Area(start, i => Pedal(_thr[i]), X, bottom));
-        dc.DrawGeometry(HudPalette.BrakeFill, null, Area(start, i => Pedal(_brk[i]), X, bottom));
-        dc.DrawGeometry(null, _steerPen, Line(start, i => Steer(_str[i]), X));
-        dc.DrawGeometry(null, _throttlePen, Line(start, i => Pedal(_thr[i]), X));
-        dc.DrawGeometry(null, _brakePen, Line(start, i => Pedal(_brk[i]), X));
+        dc.DrawGeometry(HudPalette.ThrottleFill, null, Area(start, i => Pedal(_thr[i]), X, bottom, left));
+        dc.DrawGeometry(HudPalette.BrakeFill, null, Area(start, i => Pedal(_brk[i]), X, bottom, left));
+        dc.DrawGeometry(null, _steerPen, Line(start, i => Steer(_str[i]), X, left));
+        dc.DrawGeometry(null, _throttlePen, Line(start, i => Pedal(_thr[i]), X, left));
+        dc.DrawGeometry(null, _brakePen, Line(start, i => Pedal(_brk[i]), X, left));
 
         var n = Index(_count - 1);
         dc.DrawEllipse(HudPalette.Soft, _dotRing, new Point(right, Steer(_str[n])), 3.2, 3.2);
@@ -195,13 +215,18 @@ public sealed class InputCluster : FrameworkElement
     /// <summary>i-th oldest sample → ring index.</summary>
     private int Index(int i) => (_head - _count + i + _t.Length * 2) % _t.Length;
 
-    private StreamGeometry Line(int start, Func<int, double> y, Func<int, double> x)
+    /// <summary>
+    /// When there's less history than the window (session start, after a menu or pause), the oldest value is
+    /// held flat back to <paramref name="left"/> so the trace always spans the full chart.
+    /// </summary>
+    private StreamGeometry Line(int start, Func<int, double> y, Func<int, double> x, double left)
     {
         var g = new StreamGeometry();
         using (var c = g.Open())
         {
             var i0 = Index(start);
-            c.BeginFigure(new Point(x(i0), y(i0)), false, false);
+            c.BeginFigure(new Point(Math.Min(left, x(i0)), y(i0)), false, false);
+            if (x(i0) > left) c.LineTo(new Point(x(i0), y(i0)), true, true);
             for (var k = start + 1; k < _count; k++)
             {
                 var i = Index(k);
@@ -212,13 +237,15 @@ public sealed class InputCluster : FrameworkElement
         return g;
     }
 
-    private StreamGeometry Area(int start, Func<int, double> y, Func<int, double> x, double baseline)
+    private StreamGeometry Area(int start, Func<int, double> y, Func<int, double> x, double baseline, double left)
     {
         var g = new StreamGeometry();
         using (var c = g.Open())
         {
             var i0 = Index(start);
-            c.BeginFigure(new Point(x(i0), baseline), true, true);
+            var x0 = Math.Min(left, x(i0));
+            c.BeginFigure(new Point(x0, baseline), true, true);
+            c.LineTo(new Point(x0, y(i0)), false, false);
             for (var k = start; k < _count; k++)
             {
                 var i = Index(k);
@@ -257,7 +284,9 @@ public sealed class InputCluster : FrameworkElement
             _speedShown = speed;
             _speedText = HudPalette.Text(speed < 0 ? "—" : speed.ToString(), HudPalette.Digits, 64, live ? HudPalette.Ink : HudPalette.Dim, dpi);
         }
-        var gear = _last?.Gear ?? int.MinValue;
+        var gear = _last is not { } ls ? int.MinValue
+            : ls.Gear == 0 && ls.TimestampMs - _gearHeld.AtMs < ShiftBlipMs ? _gearHeld.Gear
+            : ls.Gear;
         if (_gearText is null || gear != _gearShown)
         {
             _gearShown = gear;

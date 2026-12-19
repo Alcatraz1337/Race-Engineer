@@ -54,6 +54,13 @@ public class ForzaFrameMapperTests
     }
 
     [Fact]
+    public void Gear_eleven_is_neutral()
+    {
+        var f = new ForzaFrameMapper().Map(Parse(new ForzaPacketBuilder().Gear(11)))!;
+        Assert.Equal(0, f.Gear);
+    }
+
+    [Fact]
     public void Zero_lap_times_are_null()
     {
         var f = new ForzaFrameMapper().Map(Parse(new ForzaPacketBuilder().Laps(0, 0, 0)))!;

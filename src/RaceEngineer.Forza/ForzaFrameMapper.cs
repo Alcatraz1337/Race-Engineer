@@ -37,7 +37,8 @@ public sealed class ForzaFrameMapper
             Throttle = p.Accel / 255f,
             Brake = p.Brake / 255f,
             Steer = Math.Clamp(p.Steer / 127f, -1f, 1f),
-            Gear = p.Gear == 0 ? -1 : p.Gear,
+            // FM8: 0 = reverse, 11 = neutral / between gears mid-shift.
+            Gear = p.Gear switch { 0 => -1, 11 => 0, _ => p.Gear },
             Rpm = p.CurrentEngineRpm,
             EngineMaxRpm = p.EngineMaxRpm > 0 ? p.EngineMaxRpm : null,
             LocalAcceleration = new Vector3(p.AccelerationX, p.AccelerationY, p.AccelerationZ),
