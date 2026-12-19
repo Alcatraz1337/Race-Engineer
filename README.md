@@ -41,9 +41,10 @@ Run the game in **borderless window** mode; exclusive fullscreen covers the over
 | Show/hide overlay and HUD (temporary, doesn't change tray settings) | `Ctrl+Shift+F9` |
 | Overlay interactive (drag it, delete the PB); press again to go back to click-through | `Ctrl+Shift+F10` |
 | Radio check (the strategist reports fuel, tyres, pace and position) | `Ctrl+Shift+F11` |
+| Race start (counts race laps from the next start/finish line; press it at the green flag) | `Ctrl+Shift+F12` |
 
 Tray menu: **Settings…** (also on double-click, or start `RaceEngineer.exe --settings`), voice on/off, overlay on/off,
-HUD on/off, overlay interactive, race length, debrief now, AI coach settings, open config file, reload config, open data folder, exit.
+HUD on/off, overlay interactive, race length, coach calls (on / big mistakes only / off), debrief now, AI coach settings, open config file, reload config, open data folder, exit.
 
 ### Settings window
 
@@ -72,8 +73,8 @@ apex speed difference, throttle early/late), the latest engineer call, fuel laps
 
 ### Race strategist
 
-On top of the per-corner coaching, a rule-based strategist watches the whole race and speaks at most one extra call
-per lap (warnings are not capped):
+On top of the per-corner coaching, a rule-based strategist watches the whole race and speaks at most **two** strategy
+calls per lap, mid-lap and end-of-lap combined (warnings are not capped):
 
 - **Pace**: a tyre-fade call when your clean laps slow down steadily, a consistency note when they are within
   `ConsistencyWindowSeconds`, and a note when a mistake cost a lap a clear amount, with the corner. Rewinds, pauses
@@ -81,7 +82,15 @@ per lap (warnings are not capped):
 - **Fuel and tyres**: laps left on fuel and on the worst tyre, and a pit window. Set the race length with the tray's
   **Race length…** (laps; empty = unknown) and the strategist plans the stop for the laps still to go, also when you
   set it in the middle of a race.
-- **Position**: gains and losses, once they have held for `PositionHoldSeconds`, with the likely cause.
+- **During the lap**: about every 5 s the strategist checks tyre wear (at each `TireWearWarnings` level, default 50 %
+  and 70 %), sustained heat (an axle above `Hud.TyreHot` for 20 s within a lap) and fuel (5 and 2 laps left) and calls
+  it right away instead of waiting for the line. A rewind never repeats a call.
+- **Position**: gains and losses, once they have held for `PositionHoldSeconds`, with the likely cause. A move of two
+  or more places is called as soon as it is stable; single places take turns, at most one every 2 laps, so a
+  side-by-side fight isn't called every swap.
+- **Race start** (`Ctrl+Shift+F12`, `Strategy.RaceStartHotkey`): marks the start so the overlay can show `lap 4/15`
+  and the race length is counted from there. Pressed while already driving, the lap in progress isn't counted.
+  **Race length…** in the tray (laps; 0 = unknown) is confirmed on the radio and survives a settings reload.
 - **Wet track**: puddles on a corner, repeated every `WetRepeatLaps` laps.
 - **Radio check** (`Ctrl+Shift+F11`, `Strategy.RadioCheckHotkey`): an on-demand status line. It doesn't count towards
   the radio budget.
@@ -90,8 +99,8 @@ per lap (warnings are not capped):
   AI writes it when one is configured and reachable; otherwise a rule-based summary is used. Debriefs are saved as
   text files in `%LOCALAPPDATA%\RaceEngineer\debriefs\`.
 
-The overlay gets a strategy row under the fuel figure (`P3 · fuel 8.5 laps · Front-left 12 laps · pace +0.12 s/lap ·
-box L14`, only the parts that are known). `Strategy.Enabled = false` turns off all of this (calls, radio check,
+The overlay gets a strategy row under the fuel figure (`lap 4/15 · P3 · fuel 8.5 laps · Front-left 12 laps · pace +0.12 s/lap ·
+box L14`, only the parts that are known; the race lap shows once the race length is set and the start is marked). `Strategy.Enabled = false` turns off all of this (calls, radio check,
 automatic debrief, the row); the fuel and tyre-wear warnings stay on.
 
 ### HUD
@@ -178,7 +187,7 @@ one. Corner detection and comparison thresholds live in the config's `Analysis` 
 | `Speech.RadioBeep` | chirp before each call and click after, default `true` |
 | `Speech.KokoroUnloadAfterSeconds` | unload the voice model after this many idle seconds to save memory, default 30; 0 = keep loaded |
 | `Strategy.FuelLapsWarning` | warn when fewer than this many laps of fuel are left, default 2 |
-| `Strategy.TireWearWarnings` | tyre wear warning levels, default 0.7 / 0.85 |
+| `Strategy.TireWearWarnings` | tyre wear warning levels, default 0.5 / 0.7 (called mid-lap) |
 | `Strategy.Enabled` | race strategist on/off (live calls, radio check, debrief, overlay row), default `true`; fuel and tyre warnings stay on |
 | `Strategy.PaceFadeSecondsPerLap` / `PaceMinLaps` | tyre-fade call when clean laps slow by this much per lap (default 0.25) over at least this many laps (default 4) |
 | `Strategy.ConsistencyWindowSeconds` | laps within this many seconds count as consistent, default 0.25 |
@@ -188,6 +197,9 @@ one. Corner detection and comparison thresholds live in the config's `Analysis` 
 | `Strategy.PositionHoldSeconds` | a position change must hold this long before it is called, default 3 |
 | `Strategy.PuddleDepth` / `WetRepeatLaps` | puddle depth that counts as wet (default 0.2) / laps before a wet warning repeats (default 5) |
 | `Strategy.RadioCheckHotkey` | default `Ctrl+Shift+F11` |
+| `Strategy.RaceStartHotkey` | default `Ctrl+Shift+F12` |
+| `Coach.Mode` | `on` (default), `big` = speak the coach line only for a corner losing at least `Coach.BigLossSeconds`, `off` = no coach calls and no AI request; also in the tray's **Coach calls**. Warnings and strategy calls are unaffected |
+| `Coach.BigLossSeconds` | loss that counts as a big mistake in `big` mode, default 0.5 |
 | `Strategy.DebriefAfterSeconds` / `DebriefMinLaps` | pause length that triggers the debrief (default 120) / clean laps needed (default 3) |
 | `Strategy.DebriefMaxChars` / `DebriefTimeoutSeconds` | debrief length limit (default 400) / AI timeout before the rule debrief is used (default 15) |
 | `Overlay.Layout` | `vertical` (default) or `horizontal`: a wide strip that docks above the HUD |

@@ -23,9 +23,9 @@ public partial class OverlayWindow : Window
     private static readonly Brush Idle = Frozen(0x33, 0x44, 0x52);
 
     private const int DebriefMaxChars = 360;
-    private const int HotkeyToggle = 1, HotkeyInteract = 2, HotkeyRadioCheck = 3;
+    private const int HotkeyToggle = 1, HotkeyInteract = 2, HotkeyRadioCheck = 3, HotkeyRaceStart = 4;
     private readonly OverlaySettings _settings;
-    private readonly string? _radioCheckHotkey;
+    private readonly string? _radioCheckHotkey, _raceStartHotkey;
     private readonly TurnIndicator _turns;
     private IntPtr _hwnd;
     private bool _interactive;
@@ -38,12 +38,15 @@ public partial class OverlayWindow : Window
     public event Action? ToggleHotkeyPressed;
     public event Action? InteractHotkeyPressed;
     public event Action? RadioCheckHotkeyPressed;
+    public event Action? RaceStartHotkeyPressed;
 
     /// <param name="radioCheckHotkey">Registered only when not null (the strategist is off otherwise).</param>
-    public OverlayWindow(OverlaySettings settings, string? radioCheckHotkey = null)
+    /// <param name="raceStartHotkey">Same: registered only when not null.</param>
+    public OverlayWindow(OverlaySettings settings, string? radioCheckHotkey = null, string? raceStartHotkey = null)
     {
         _settings = settings;
         _radioCheckHotkey = radioCheckHotkey;
+        _raceStartHotkey = raceStartHotkey;
         InitializeComponent();
         Left = settings.Left;
         Top = settings.Top;
@@ -204,12 +207,13 @@ public partial class OverlayWindow : Window
         Status.Text = s.Combo is null ? s.Status : $"{s.Status} · {s.Combo}";
     }
 
-    /// <summary>"P3 · fuel 8.5 laps · FL 12 laps · pace +0.12 s/lap · box L14"; known parts only, empty when there is no snapshot.</summary>
+    /// <summary>"lap 4/15 · P3 · fuel 8.5 laps · FL 12 laps · pace +0.12 s/lap · box L14"; known parts only, empty when there is no snapshot.</summary>
     internal static string StrategyText(RaceEngineer.Core.Strategy.StrategySnapshot? s)
     {
         if (s is null) return "";
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         var parts = new List<string>();
+        if (s.RaceLap is { } rl && s.RaceLaps is { } rt) parts.Add($"lap {rl}/{rt}");
         if (s.Position is { } p) parts.Add($"P{p}");
         if (s.FuelLaps is { } f) parts.Add(string.Create(inv, $"fuel {f:0.#} laps"));
         if (s.TyreLapsToLimit is { } t) parts.Add(string.Create(inv, $"{(s.WorstTyre is { Length: > 0 } w ? w + " " : "tyre ")}{t:0.#} laps"));
@@ -251,6 +255,7 @@ public partial class OverlayWindow : Window
         Register(HotkeyToggle, _settings.ToggleHotkey);
         Register(HotkeyInteract, _settings.InteractHotkey);
         if (!string.IsNullOrWhiteSpace(_radioCheckHotkey)) Register(HotkeyRadioCheck, _radioCheckHotkey);
+        if (!string.IsNullOrWhiteSpace(_raceStartHotkey)) Register(HotkeyRaceStart, _raceStartHotkey);
     }
 
     private void Register(int id, string spec)
@@ -269,6 +274,7 @@ public partial class OverlayWindow : Window
                 case HotkeyToggle: ToggleHotkeyPressed?.Invoke(); break;
                 case HotkeyInteract: InteractHotkeyPressed?.Invoke(); break;
                 case HotkeyRadioCheck: RadioCheckHotkeyPressed?.Invoke(); break;
+                case HotkeyRaceStart: RaceStartHotkeyPressed?.Invoke(); break;
             }
             handled = true;
         }
@@ -280,6 +286,7 @@ public partial class OverlayWindow : Window
         UnregisterHotKey(_hwnd, HotkeyToggle);
         UnregisterHotKey(_hwnd, HotkeyInteract);
         UnregisterHotKey(_hwnd, HotkeyRadioCheck);
+        UnregisterHotKey(_hwnd, HotkeyRaceStart);
         base.OnClosed(e);
     }
 

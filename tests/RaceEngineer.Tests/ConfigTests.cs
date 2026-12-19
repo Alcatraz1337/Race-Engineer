@@ -22,6 +22,16 @@ public class ConfigTests
     }
 
     [Fact]
+    public void Race_start_hotkey_declared()
+    {
+        var fields = RaceEngineer.Core.Settings.SettingsSchema.Pages.SelectMany(p => p.Groups).SelectMany(g => g.Fields).ToDictionary(f => f.Path);
+        var hotkey = fields["Strategy.RaceStartHotkey"];
+        Assert.Equal(RaceEngineer.Core.Settings.FieldKind.Hotkey, hotkey.Kind);
+        Assert.True(hotkey.NeedsWindowRebuild);
+        Assert.Equal("Ctrl+Shift+F12", new EngineerConfig().Strategy.RaceStartHotkey);
+    }
+
+    [Fact]
     public void Coach_settings_declared()
     {
         var fields = RaceEngineer.Core.Settings.SettingsSchema.Pages.SelectMany(p => p.Groups).SelectMany(g => g.Fields).ToDictionary(f => f.Path);
