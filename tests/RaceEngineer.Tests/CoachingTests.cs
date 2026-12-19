@@ -13,33 +13,43 @@ public class SpeechTextTests
     [Theory]
     [InlineData(108.31f, "1:48.3")]
     [InlineData(59.96f, "1:00.0")]
-    [InlineData(45.04f, "45.0秒")]
-    public void Lap_time(float s, string expected) => Assert.Equal(expected, SpeechText.LapTime(s));
+    [InlineData(45.04f, "45.0s")]
+    public void Lap_time_format(float s, string expected) => Assert.Equal(expected, SpeechText.LapTime(s));
 
     [Theory]
-    [InlineData(0.41f, "4成")]
-    [InlineData(-0.2f, "2成")]
-    [InlineData(0.02f, "不到1成")]
-    [InlineData(1.26f, "1.3秒")]
-    public void Gap(float s, string expected) => Assert.Equal(expected, SpeechText.Gap(s));
+    [InlineData(0.41f, "4 tenths")]
+    [InlineData(-0.2f, "2 tenths")]
+    [InlineData(0.12f, "1 tenth")]
+    [InlineData(0.02f, "under a tenth")]
+    [InlineData(1.26f, "1.3s")]
+    public void Gap_format(float s, string expected) => Assert.Equal(expected, SpeechText.Gap(s));
 
     [Theory]
-    [InlineData(0, "零")]
-    [InlineData(10, "十")]
-    [InlineData(15, "十五")]
-    [InlineData(48, "四十八")]
-    [InlineData(105, "一百零五")]
-    [InlineData(110, "一百一十")]
-    [InlineData(2010, "二千零一十")]
-    public void Integers(long n, string expected) => Assert.Equal(expected, SpeechText.Integer(n));
+    [InlineData(7f, "7m")]
+    [InlineData(-14f, "15m")]
+    [InlineData(23f, "25m")]
+    public void Meters_format(float m, string expected) => Assert.Equal(expected, SpeechText.Meters(m));
+
+    [Theory]
+    [InlineData(0, "zero")]
+    [InlineData(15, "fifteen")]
+    [InlineData(48, "forty-eight")]
+    [InlineData(105, "one hundred and five")]
+    [InlineData(2010, "two thousand and ten")]
+    [InlineData(-5, "minus five")]
+    public void Number_words(long n, string expected) => Assert.Equal(expected, NumberWords.Integer(n));
 
     [Fact]
-    public void Speech_normalization()
+    public void For_speech_reads_english()
     {
-        Assert.Equal("一分四十八秒三，比最佳慢四成，主要丢在四号弯，刹车早了十五米。",
-            SpeechText.ForSpeech("1:48.3，比最佳慢4成，主要丢在T4，刹车早了15米。"));
-        Assert.Equal("燃油还能跑两圈。", SpeechText.ForSpeech("燃油还能跑2圈。"));
-        Assert.Equal("慢零点四秒，弯心慢五公里", SpeechText.ForSpeech("慢0.4s，弯心慢5km/h"));
+        Assert.Equal("one forty-eight point three, four tenths off your best. Lost it into turn four, braked fifteen metres early.",
+            SpeechText.ForSpeech("1:48.3, 4 tenths off your best. Lost it into T4, braked 15m early."));
+        Assert.Equal("one oh five point two", SpeechText.ForSpeech("1:05.2"));
+        Assert.Equal("forty-five point zero seconds", SpeechText.ForSpeech("45.0s"));
+        Assert.Equal("one point three seconds, five kilometres per hour slow", SpeechText.ForSpeech("1.3s, 5 km/h slow"));
+        Assert.Equal("one metre", SpeechText.ForSpeech("1m"));
+        Assert.Equal("Front-left at seventy percent wear.", SpeechText.ForSpeech("Front-left at 70% wear."));
+        Assert.Equal("Fuel for two more laps.", SpeechText.ForSpeech("Fuel for 2 more laps."));
     }
 }
 
