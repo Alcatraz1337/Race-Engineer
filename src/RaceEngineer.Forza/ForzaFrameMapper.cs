@@ -53,8 +53,24 @@ public sealed class ForzaFrameMapper
             BestLapTime = p.BestLap > 0 ? p.BestLap : null,
             Car = new CarIdentity(p.CarOrdinal, p.CarClass, p.CarPerformanceIndex),
             TrackId = p.TrackOrdinal,
+            Velocity = new Vector3(p.VelocityX, p.VelocityY, p.VelocityZ),
+            AngularVelocity = new Vector3(p.AngularVelocityX, p.AngularVelocityY, p.AngularVelocityZ),
+            Orientation = new Vector3(p.Yaw, p.Pitch, p.Roll),
+            TireSlipRatio = new TireQuad(p.TireSlipRatioFL, p.TireSlipRatioFR, p.TireSlipRatioRL, p.TireSlipRatioRR),
+            TireSlipAngle = new TireQuad(p.TireSlipAngleFL, p.TireSlipAngleFR, p.TireSlipAngleRL, p.TireSlipAngleRR),
+            TireCombinedSlip = new TireQuad(p.TireCombinedSlipFL, p.TireCombinedSlipFR, p.TireCombinedSlipRL, p.TireCombinedSlipRR),
+            RumbleStrip = new TireQuad(Kerb(p.WheelOnRumbleStripFL), Kerb(p.WheelOnRumbleStripFR), Kerb(p.WheelOnRumbleStripRL), Kerb(p.WheelOnRumbleStripRR)),
+            PuddleDepth = new TireQuad(p.WheelInPuddleDepthFL, p.WheelInPuddleDepthFR, p.WheelInPuddleDepthRL, p.WheelInPuddleDepthRR),
+            PowerW = p.Power,
+            TorqueNm = p.Torque,
+            Boost = p.Boost,
+            RaceTime = p.CurrentRaceTime,
+            Clutch = p.Clutch / 255f,
+            HandBrake = p.HandBrake / 255f,
         };
     }
+
+    private static float Kerb(int v) => v != 0 ? 1f : 0f;
 
     private static float FtoC(float f) => (f - 32f) * 5f / 9f;
 }

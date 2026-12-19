@@ -57,6 +57,30 @@ public sealed record TelemetryFrame
     public required CarIdentity Car { get; init; }
     public required int TrackId { get; init; }
 
+    // Extended physics. Null when the game/adapter doesn't provide them.
+    /// <summary>World-space velocity, m/s.</summary>
+    public Vector3? Velocity { get; init; }
+    /// <summary>rad/s</summary>
+    public Vector3? AngularVelocity { get; init; }
+    /// <summary>X = yaw, Y = pitch, Z = roll (rad).</summary>
+    public Vector3? Orientation { get; init; }
+    public TireQuad? TireSlipRatio { get; init; }
+    public TireQuad? TireSlipAngle { get; init; }
+    public TireQuad? TireCombinedSlip { get; init; }
+    /// <summary>1 = wheel on a kerb, 0 = off.</summary>
+    public TireQuad? RumbleStrip { get; init; }
+    /// <summary>Standing water depth under each wheel.</summary>
+    public TireQuad? PuddleDepth { get; init; }
+    public float? PowerW { get; init; }
+    public float? TorqueNm { get; init; }
+    public float? Boost { get; init; }
+    /// <summary>Seconds since the race started.</summary>
+    public float? RaceTime { get; init; }
+    /// <summary>0–1</summary>
+    public float? Clutch { get; init; }
+    /// <summary>0–1</summary>
+    public float? HandBrake { get; init; }
+
     // Only some games (ACC) provide these.
     public float? GapAheadSeconds { get; init; }
     public float? GapBehindSeconds { get; init; }

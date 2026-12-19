@@ -1,3 +1,4 @@
+using RaceEngineer.Core;
 using RaceEngineer.Forza;
 
 namespace RaceEngineer.Tests;
@@ -8,6 +9,19 @@ public class ForzaFrameMapperTests
     {
         Assert.True(ForzaPacketParser.TryParse(b.Build(), out var p));
         return p;
+    }
+
+    [Fact]
+    public void Maps_extended_fields()
+    {
+        var f = new ForzaFrameMapper().Map(Parse(new ForzaPacketBuilder().Puddle(0.5f, 0, 0, 0.25f).CombinedSlip(2.1f, 2.2f, 2.3f, 2.4f)
+            .Rumble(1, 0, 0, 1).RaceTime(612.5f).Clutch(255).HandBrake(0).Velocity(1, 2, 3).Orientation(0.1f, 0.2f, 0.3f)))!;
+        Assert.Equal(new TireQuad(0.5f, 0, 0, 0.25f), f.PuddleDepth);
+        Assert.Equal(2.4f, f.TireCombinedSlip!.Value.RR);
+        Assert.Equal(new TireQuad(1, 0, 0, 1), f.RumbleStrip);
+        Assert.Equal(612.5f, f.RaceTime); Assert.Equal(1f, f.Clutch); Assert.Equal(0f, f.HandBrake);
+        Assert.Equal(new System.Numerics.Vector3(1, 2, 3), f.Velocity);
+        Assert.Equal(new System.Numerics.Vector3(0.1f, 0.2f, 0.3f), f.Orientation);
     }
 
     [Fact]

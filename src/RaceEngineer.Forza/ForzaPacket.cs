@@ -29,6 +29,29 @@ public struct ForzaPacket
     public byte Gear;
     public sbyte Steer;
 
+    /// <summary>World-space velocity, m/s.</summary>
+    public float VelocityX, VelocityY, VelocityZ;
+    /// <summary>rad/s</summary>
+    public float AngularVelocityX, AngularVelocityY, AngularVelocityZ;
+    /// <summary>rad</summary>
+    public float Yaw, Pitch, Roll;
+    public float TireSlipRatioFL, TireSlipRatioFR, TireSlipRatioRL, TireSlipRatioRR;
+    /// <summary>1 = wheel on a rumble strip (kerb).</summary>
+    public int WheelOnRumbleStripFL, WheelOnRumbleStripFR, WheelOnRumbleStripRL, WheelOnRumbleStripRR;
+    public float WheelInPuddleDepthFL, WheelInPuddleDepthFR, WheelInPuddleDepthRL, WheelInPuddleDepthRR;
+    public float TireSlipAngleFL, TireSlipAngleFR, TireSlipAngleRL, TireSlipAngleRR;
+    public float TireCombinedSlipFL, TireCombinedSlipFR, TireCombinedSlipRL, TireCombinedSlipRR;
+    /// <summary>W</summary>
+    public float Power;
+    /// <summary>N·m</summary>
+    public float Torque;
+    public float Boost;
+    /// <summary>Seconds of race time.</summary>
+    public float CurrentRaceTime;
+    /// <summary>0–255</summary>
+    public byte Clutch, HandBrake;
+    public sbyte NormalizedDrivingLine, NormalizedAIBrakeDifference;
+
     /// <summary>True for 331-byte FM8 packets carrying tire wear and track ordinal.</summary>
     public bool HasFm8Extension;
     public float TireWearFL, TireWearFR, TireWearRL, TireWearRR;

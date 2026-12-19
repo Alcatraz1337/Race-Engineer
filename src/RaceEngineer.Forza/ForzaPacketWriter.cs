@@ -57,7 +57,37 @@ public static class ForzaPacketWriter
             F(s, 323, w.RR);
         }
         I(s, 327, f.TrackId);
+        if (f.Velocity is { } v) { F(s, 32, v.X); F(s, 36, v.Y); F(s, 40, v.Z); }
+        if (f.AngularVelocity is { } av) { F(s, 44, av.X); F(s, 48, av.Y); F(s, 52, av.Z); }
+        if (f.Orientation is { } o) { F(s, 56, o.X); F(s, 60, o.Y); F(s, 64, o.Z); }
+        Quad(s, 84, f.TireSlipRatio);
+        if (f.RumbleStrip is { } r)
+        {
+            I(s, 116, r.FL > 0 ? 1 : 0);
+            I(s, 120, r.FR > 0 ? 1 : 0);
+            I(s, 124, r.RL > 0 ? 1 : 0);
+            I(s, 128, r.RR > 0 ? 1 : 0);
+        }
+        Quad(s, 132, f.PuddleDepth);
+        Quad(s, 164, f.TireSlipAngle);
+        Quad(s, 180, f.TireCombinedSlip);
+        F(s, 248, f.PowerW ?? 0);
+        F(s, 252, f.TorqueNm ?? 0);
+        F(s, 272, f.Boost ?? 0);
+        F(s, 296, f.RaceTime ?? 0);
+        b[305] = (byte)Math.Round(Math.Clamp(f.Clutch ?? 0, 0, 1) * 255);
+        b[306] = (byte)Math.Round(Math.Clamp(f.HandBrake ?? 0, 0, 1) * 255);
         return b;
+    }
+
+    private static void Quad(Span<byte> s, int o, TireQuad? q)
+    {
+        if (q is not { } v)
+            return;
+        F(s, o, v.FL);
+        F(s, o + 4, v.FR);
+        F(s, o + 8, v.RL);
+        F(s, o + 12, v.RR);
     }
 
     private static float CtoF(float c) => c * 9f / 5f + 32f;

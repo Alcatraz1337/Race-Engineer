@@ -50,6 +50,44 @@ public static class ForzaPacketParser
         p.Gear = b[307];
         p.Steer = unchecked((sbyte)b[308]);
 
+        p.VelocityX = F32(b, 32);
+        p.VelocityY = F32(b, 36);
+        p.VelocityZ = F32(b, 40);
+        p.AngularVelocityX = F32(b, 44);
+        p.AngularVelocityY = F32(b, 48);
+        p.AngularVelocityZ = F32(b, 52);
+        p.Yaw = F32(b, 56);
+        p.Pitch = F32(b, 60);
+        p.Roll = F32(b, 64);
+        p.TireSlipRatioFL = F32(b, 84);
+        p.TireSlipRatioFR = F32(b, 88);
+        p.TireSlipRatioRL = F32(b, 92);
+        p.TireSlipRatioRR = F32(b, 96);
+        p.WheelOnRumbleStripFL = I32(b, 116);
+        p.WheelOnRumbleStripFR = I32(b, 120);
+        p.WheelOnRumbleStripRL = I32(b, 124);
+        p.WheelOnRumbleStripRR = I32(b, 128);
+        p.WheelInPuddleDepthFL = F32(b, 132);
+        p.WheelInPuddleDepthFR = F32(b, 136);
+        p.WheelInPuddleDepthRL = F32(b, 140);
+        p.WheelInPuddleDepthRR = F32(b, 144);
+        p.TireSlipAngleFL = F32(b, 164);
+        p.TireSlipAngleFR = F32(b, 168);
+        p.TireSlipAngleRL = F32(b, 172);
+        p.TireSlipAngleRR = F32(b, 176);
+        p.TireCombinedSlipFL = F32(b, 180);
+        p.TireCombinedSlipFR = F32(b, 184);
+        p.TireCombinedSlipRL = F32(b, 188);
+        p.TireCombinedSlipRR = F32(b, 192);
+        p.Power = F32(b, 248);
+        p.Torque = F32(b, 252);
+        p.Boost = F32(b, 272);
+        p.CurrentRaceTime = F32(b, 296);
+        p.Clutch = b[305];
+        p.HandBrake = b[306];
+        p.NormalizedDrivingLine = unchecked((sbyte)b[309]);
+        p.NormalizedAIBrakeDifference = unchecked((sbyte)b[310]);
+
         if (b.Length == Fm8Length)
         {
             p.HasFm8Extension = true;
