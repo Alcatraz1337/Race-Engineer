@@ -476,3 +476,104 @@ public class PositionWatchTests
         Assert.Null(w.OnLapCompleted(StrategyTestData.Lap(1), null));
     }
 }
+
+public class WetWatchTests
+{
+    private static readonly StrategySettings S = new();
+
+    private static TelemetryFrame Wet(long ms, int lap) => StrategyTestData.Frame(ms, lap: lap, puddle: 0.5f);
+    private static TelemetryFrame Dry(long ms, int lap) => StrategyTestData.Frame(ms, lap: lap, puddle: 0f);
+
+    [Fact]
+    public void Single_wheel_is_not_wet()
+    {
+        var w = new WetWatch(S);
+        w.OnFrame(Dry(0, 1) with { PuddleDepth = new TireQuad(0.9f, 0f, 0f, 0f) }, 5);
+        Assert.Empty(w.WetCorners);
+        Assert.Null(w.OnLapCompleted(1));
+
+        w.OnFrame(Dry(100, 2) with { PuddleDepth = new TireQuad(0.9f, 0f, 0.9f, 0f) }, 5);
+        Assert.Equal([5], w.WetCorners);
+        Assert.Equal("Standing water at T5.", w.OnLapCompleted(2));
+    }
+
+    [Fact]
+    public void No_puddle_data_is_dry()
+    {
+        var w = new WetWatch(S);
+        w.OnFrame(StrategyTestData.Frame(0, lap: 1), 5);
+        Assert.Empty(w.WetCorners);
+        Assert.Null(w.OnLapCompleted(1));
+    }
+
+    [Fact]
+    public void Announces_new_wet_corner()
+    {
+        var w = new WetWatch(S);
+        w.OnFrame(Wet(0, 1), 5);
+        Assert.Equal([5], w.WetCorners);
+        Assert.Equal("Standing water at T5.", w.OnLapCompleted(1));
+        Assert.Null(w.OnLapCompleted(2));
+    }
+
+    [Fact]
+    public void Does_not_repeat_until_dry_for_repeat_laps()
+    {
+        var w = new WetWatch(S);
+        var said = new List<int>();
+        for (int lap = 1; lap <= 9; lap++)
+        {
+            bool wet = lap <= 3 || lap == 9;
+            w.OnFrame(wet ? Wet(lap * 1000, lap) : Dry(lap * 1000, lap), 5);
+            if (w.OnLapCompleted(lap) is { } line)
+            {
+                Assert.Equal("Standing water at T5.", line);
+                said.Add(lap);
+            }
+        }
+        Assert.Equal([1, 9], said);
+    }
+
+    [Fact]
+    public void Two_corners_one_call()
+    {
+        var w = new WetWatch(S);
+        w.OnFrame(Wet(0, 1), 9);
+        w.OnFrame(Wet(100, 1), 5);
+        Assert.Equal("Standing water at T5 and T9.", w.OnLapCompleted(1));
+    }
+
+    [Fact]
+    public void Three_corners_name_two()
+    {
+        var w = new WetWatch(S);
+        foreach (var c in new[] { 9, 2, 5 }) w.OnFrame(Wet(c, 1), c);
+        Assert.Equal("Standing water at T2 and T5.", w.OnLapCompleted(1));
+        Assert.Equal([2, 5, 9], w.WetCorners.Order());
+    }
+
+    [Fact]
+    public void No_corner_map_says_on_track()
+    {
+        var w = new WetWatch(S);
+        w.OnFrame(Wet(0, 1), null);
+        w.OnFrame(Wet(100, 1), null);
+        Assert.Empty(w.WetCorners);
+        Assert.Equal("Standing water on track.", w.OnLapCompleted(1));
+        Assert.Null(w.OnLapCompleted(2));
+        w.OnFrame(Wet(200, 3), null);
+        Assert.Equal("Standing water on track.", w.OnLapCompleted(3));
+    }
+
+    [Fact]
+    public void Reset_clears_everything()
+    {
+        var w = new WetWatch(S);
+        w.OnFrame(Wet(0, 1), 5);
+        w.Reset();
+        Assert.Empty(w.WetCorners);
+        Assert.Null(w.OnLapCompleted(1));
+        w.OnFrame(Wet(0, 1), 5);
+        Assert.Equal("Standing water at T5.", w.OnLapCompleted(1));
+    }
+}
