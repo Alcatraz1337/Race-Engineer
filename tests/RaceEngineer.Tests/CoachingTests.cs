@@ -120,6 +120,24 @@ public class CoachTests
         Assert.True(RuleCoach.Advise(r).Length <= 110, RuleCoach.Advise(r));
     }
 
+    [Fact]
+    public void Should_speak_rules()
+    {
+        var big = Report(100, Cmp(0.6f, new CornerComparison(3, 0.6f, 0, 0, 0, 70, 70)));
+        var small = Report(100, Cmp(0.3f, new CornerComparison(3, 0.3f, 0, 0, 0, 70, 70)));
+        var pb = Report(99, Cmp(-0.2f), newPb: true);
+        var first = small with { IsFirstReference = true };
+        CoachSettings On = new(), Big = new() { Mode = "big" }, Off = new() { Mode = "off" };
+        Assert.True(CoachSettings.ShouldSpeak(On, small));
+        Assert.False(CoachSettings.ShouldSpeak(Off, big));
+        Assert.True(CoachSettings.ShouldSpeak(Big, big));
+        Assert.False(CoachSettings.ShouldSpeak(Big, small));
+        Assert.True(CoachSettings.ShouldSpeak(Big, pb));
+        Assert.True(CoachSettings.ShouldSpeak(Big, first));
+        Assert.False(CoachSettings.ShouldSpeak(Big, Report(100)));
+        Assert.True(CoachSettings.ShouldSpeak(new CoachSettings { Mode = "weird" }, small));
+    }
+
     private static JsonObject Input() => CoachInput.Build(Report(108.31f, Cmp(0.41f,
         new CornerComparison(4, 0.3f, -14f, -1f, 2f, 80, 81),
         new CornerComparison(7, 0.12f, 1f, -5f, 12f, 90, 95))));

@@ -49,6 +49,7 @@ public sealed class EngineerSession
     private readonly LapCoordinator _coordinator;
     private readonly LapRecorder _laps;
     private readonly ICoach _coach;
+    private readonly CoachSettings _coachSettings;
     private readonly RaceStrategist _strategist;
     private readonly StrategySettings _strategySettings;
     private readonly IDebriefer _debriefer;
@@ -90,6 +91,7 @@ public sealed class EngineerSession
         _coordinator = new LapCoordinator(store, config.Analysis);
         _laps = new LapRecorder(_coordinator.TrackLength);
         _coach = coach;
+        _coachSettings = config.Coach;
         _strategySettings = config.Strategy;
         _strategist = new RaceStrategist(config.Strategy, (float)config.Hud.TyreHot);
         _debriefer = debriefer ?? new RuleDebriefer(config.Strategy);
@@ -327,6 +329,12 @@ public sealed class EngineerSession
             Status = "Receiving",
         });
 
+        if (_coachSettings.IsOff)
+        {
+            Update(s => s with { Advice = null, AdviceSource = null });
+            return;
+        }
+
         var task = Task.Run(async () =>
         {
             try
@@ -334,7 +342,8 @@ public sealed class EngineerSession
                 var advice = await _coach.AdviseAsync(report, CancellationToken.None);
                 if (advice is null) return;
                 Log.Info($"Advice ({advice.Source}): {advice.Text}");
-                Scheduler.Enqueue(new Utterance(advice.Text, SpeechPriority.Coach, "coach", DateTime.UtcNow, TimeSpan.FromSeconds(90)));
+                if (CoachSettings.ShouldSpeak(_coachSettings, report))
+                    Scheduler.Enqueue(new Utterance(advice.Text, SpeechPriority.Coach, "coach", DateTime.UtcNow, TimeSpan.FromSeconds(90)));
                 Update(s => s with { Advice = advice.Text, AdviceSource = advice.Source });
                 AdviceReady?.Invoke(advice, report);
             }

@@ -58,7 +58,7 @@ public static class SettingsSchema
     private static readonly Dictionary<string, string> SectionPage = new()
     {
         [""] = "general", ["Ai"] = "ai", ["Speech"] = "voice", ["Overlay"] = "overlay", ["Hud"] = "hud",
-        ["Strategy"] = "strategy", ["Analysis"] = "analysis", ["Scheduler"] = "timing",
+        ["Strategy"] = "strategy", ["Coach"] = "ai", ["Analysis"] = "analysis", ["Scheduler"] = "timing",
     };
 
     private static SettingField F(string path, string label, FieldKind kind, string? help = null) => new(path, label, kind, help);
@@ -89,6 +89,13 @@ public static class SettingsSchema
                 F("Ai.MaxChars", "Max length", FieldKind.Integer, "Longer replies are rejected.") with { Min = 40, Max = 400, Unit = "chars" },
                 F("Ai.MaxOutputTokens", "Max output tokens", FieldKind.Integer, "Reasoning models spend part of this thinking: raise it if replies come back empty.") with { Min = 16, Max = 8192 },
                 F("Ai.Temperature", "Temperature", FieldKind.OptionalNumber, "Empty = don't send one (some reasoning models reject it).") with { Min = 0, Max = 2 },
+            ]),
+            new("Coach", [
+                F("Coach.Mode", "Coach calls", FieldKind.Choice, "Big mistakes only speaks on a new best, the first reference lap or a big loss in one corner. Off asks for no advice at all (no AI call).") with
+                {
+                    Choices = [new("on", "On"), new("big", "Big mistakes only"), new("off", "Off")],
+                },
+                F("Coach.BigLossSeconds", "Big mistake is at least", FieldKind.Number, "Time lost in a single corner, for \"Big mistakes only\".") with { Min = 0.1, Max = 3, Unit = "s" },
             ]),
         ]),
         new("voice", "Voice", "Text-to-speech and the radio sound",

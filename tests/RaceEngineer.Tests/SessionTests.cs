@@ -264,6 +264,55 @@ public class SessionTests
         Assert.Equal(reports[2].LapTime, session.State.LastLapTime);
     }
 
+    private sealed class CountingCoach : ICoach
+    {
+        public int Calls;
+        public Task<CoachAdvice?> AdviseAsync(Core.Analysis.LapReport report, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            return Task.FromResult<CoachAdvice?>(new CoachAdvice("Test advice.", "test"));
+        }
+    }
+
+    private static async Task<(CountingCoach Coach, EngineerSession Session, int CoachUtterances)> RunCoachMode(string mode, bool smallLoss)
+    {
+        var ideal = Track.DriveLap();
+        var sloppy = Track.DriveLap(Enumerable.Range(0, Track.CornerCount)
+            .Select(i => i == 0 ? new Style(BrakeDecel: 9f) : new Style()).ToArray());
+        // Lap 1 becomes the reference; lap 2 repeats it (small loss) or is clearly slower (big loss).
+        var frames = Track.GenerateFrames([ideal, smallLoss ? ideal : sloppy, ideal], new CarIdentity(1, 1, 700), 3).ToList();
+        var coach = new CountingCoach();
+        var config = new EngineerConfig { Coach = new CoachSettings { Mode = mode, BigLossSeconds = 0.25f } };
+        var session = new EngineerSession(new ListSource(frames), new InMemoryReferenceStore(), coach, new RecordingSpeaker(), config);
+        var coachUtterances = 0;
+        session.Scheduler.Spoken += u => { if (u.Kind == "coach") Interlocked.Increment(ref coachUtterances); };
+        await session.RunAsync(default);
+        await Task.WhenAll(session.PendingCoaching);
+        return (coach, session, coachUtterances + session.Scheduler.PendingCount);
+    }
+
+    [Fact]
+    public async Task Coach_off_requests_no_advice()
+    {
+        var (coach, session, spoken) = await RunCoachMode("off", smallLoss: false);
+        Assert.Equal(0, coach.Calls);
+        Assert.Equal(0, spoken);
+        Assert.Null(session.State.Advice);
+    }
+
+    [Fact]
+    public async Task Coach_big_speaks_only_big_losses()
+    {
+        var (coach, session, spoken) = await RunCoachMode("big", smallLoss: true);
+        Assert.True(coach.Calls >= 2);
+        // Only the first reference lap is spoken; the repeat lap's advice is shown but not spoken.
+        Assert.Equal(1, spoken);
+        Assert.Equal("Test advice.", session.State.Advice);
+
+        var (_, _, bigSpoken) = await RunCoachMode("big", smallLoss: false);
+        Assert.Equal(2, bigSpoken);
+    }
+
     // ---- strategist integration ----
 
     private sealed class Clock { public DateTime Now = new(2026, 12, 19, 12, 0, 0, DateTimeKind.Utc); }

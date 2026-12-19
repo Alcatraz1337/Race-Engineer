@@ -21,6 +21,21 @@ public class ConfigTests
         Assert.Equal("Race strategist, fuel and tyre warnings", page.Subtitle);
     }
 
+    [Fact]
+    public void Coach_settings_declared()
+    {
+        var fields = RaceEngineer.Core.Settings.SettingsSchema.Pages.SelectMany(p => p.Groups).SelectMany(g => g.Fields).ToDictionary(f => f.Path);
+        var mode = fields["Coach.Mode"];
+        Assert.Equal(RaceEngineer.Core.Settings.FieldKind.Choice, mode.Kind);
+        Assert.Equal([("on", "On"), ("big", "Big mistakes only"), ("off", "Off")], mode.Choices!.Select(c => (c.Value, c.Label)).ToArray());
+        var loss = fields["Coach.BigLossSeconds"];
+        Assert.Equal("s", loss.Unit);
+        Assert.Equal(0.1, loss.Min);
+        Assert.Equal(3, loss.Max);
+        Assert.Equal("on", new EngineerConfig().Coach.Mode);
+        Assert.Equal(0.5f, new EngineerConfig().Coach.BigLossSeconds);
+    }
+
     [Theory]
     [InlineData(58)]
     [InlineData(-1)]

@@ -89,6 +89,7 @@ public sealed record EngineerConfig
     public OverlaySettings Overlay { get; init; } = new();
     public HudSettings Hud { get; init; } = new();
     public StrategySettings Strategy { get; init; } = new();
+    public CoachSettings Coach { get; init; } = new();
     public AnalysisSettings Analysis { get; init; } = new();
     public SchedulerSettings Scheduler { get; init; } = new();
     public bool FirstRunShown { get; init; }
