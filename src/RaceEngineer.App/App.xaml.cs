@@ -115,17 +115,20 @@ public partial class App : Application
     /// <summary>Overlay and HUD read their settings once, so a settings change rebuilds them.</summary>
     private void CreateWindows(EngineerConfig config)
     {
-        _overlay = new OverlayWindow(config.Overlay);
+        _overlay = new OverlayWindow(config.Overlay, config.Strategy.Enabled ? config.Strategy.RadioCheckHotkey : null,
+            config.Strategy.Enabled ? config.Strategy.RaceStartHotkey : null);
         _overlay.DeletePersonalBestRequested += () => _engine!.Session?.DeleteCurrentPersonalBest();
         _overlay.Moved += (x, y) => _engine!.SaveConfig(c => c with { Overlay = c.Overlay with { Left = x, Top = y } });
         _overlay.HotkeyFailed += spec =>
         {
             Log.Warn($"Hotkey {spec} unavailable (in use by another app?)");
             Dispatcher.BeginInvoke(() => _tray?.ShowBalloonTip(6000, "RaceEngineer",
-                $"Hotkey {spec} is taken by another program. Pick another one in Settings → Overlay.", Forms.ToolTipIcon.Warning));
+                $"Hotkey {spec} is taken by another program. Pick another one in Settings → Overlay or Strategy.", Forms.ToolTipIcon.Warning));
         };
         _overlay.ToggleHotkeyPressed += ToggleAllOverlays;
         _overlay.InteractHotkeyPressed += ToggleInteractive;
+        _overlay.RadioCheckHotkeyPressed += () => _engine!.Session?.RadioCheck();
+        _overlay.RaceStartHotkeyPressed += () => _engine!.Session?.MarkRaceStart();
         if (_lastState is not null) _overlay.Apply(_lastState);
         if (config.Overlay.Enabled) _overlay.Show();
 
@@ -153,11 +156,20 @@ public partial class App : Application
     {
         var config = change.Config;
         var old = _engine!.Config;
-        if (change.RebuildWindows || old.Overlay.ToggleHotkey != config.Overlay.ToggleHotkey || old.Overlay.InteractHotkey != config.Overlay.InteractHotkey)
+        if (change.RebuildWindows || old.Overlay.ToggleHotkey != config.Overlay.ToggleHotkey || old.Overlay.InteractHotkey != config.Overlay.InteractHotkey
+            || old.Strategy.RadioCheckHotkey != config.Strategy.RadioCheckHotkey || old.Strategy.RaceStartHotkey != config.Strategy.RaceStartHotkey
+            || old.Strategy.Enabled != config.Strategy.Enabled)
         {
             _overlay?.Close();
             _hud?.Close();
             CreateWindows(config);
+            // Switching to the horizontal strip: put it where it is meant to go, right above the HUD.
+            // Deferred until both windows have been laid out (the HUD places itself on Loaded).
+            if (_overlay!.IsHorizontal && !string.Equals(old.Overlay.Layout, config.Overlay.Layout, StringComparison.OrdinalIgnoreCase))
+            {
+                var (overlay, hud) = (_overlay, _hud!);
+                Dispatcher.BeginInvoke(() => overlay.DockAbove(hud), System.Windows.Threading.DispatcherPriority.ContextIdle);
+            }
         }
         else
         {
@@ -172,6 +184,7 @@ public partial class App : Application
         _speechItem!.Checked = config.Speech.Enabled;
         _overlayItem!.Checked = _overlay!.IsVisible;
         _hudItem!.Checked = _hud!.IsVisible;
+        RefreshCoachChecks(config);
     }
 
     private void OfferTtsDownload(EngineerConfig config)
@@ -215,10 +228,17 @@ public partial class App : Application
         _hudItem = new Forms.ToolStripMenuItem("HUD", null, (_, _) => ToggleHud()) { Checked = _engine.Config.Hud.Enabled };
         menu.Items.Add(_hudItem);
         menu.Items.Add(new Forms.ToolStripMenuItem("Overlay interactive (drag / delete PB)", null, (_, _) => ToggleInteractive()));
+        menu.Items.Add("Race length…", null, (_, _) => AskRaceLength());
+        menu.Items.Add(BuildCoachMenu());
+        menu.Items.Add("Debrief now", null, (_, _) => _ = DebriefNowAsync());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("AI coach settings…", null, (_, _) => OpenSettings("ai"));
         menu.Items.Add("Open config file", null, (_, _) => Open("notepad.exe", AppPaths.Config));
-        menu.Items.Add("Reload config", null, (_, _) => _engine.Restart());
+        menu.Items.Add("Reload config", null, (_, _) =>
+        {
+            _engine.Restart();
+            RefreshCoachChecks(_engine.Config);
+        });
         menu.Items.Add("Open data folder (recordings/logs)", null, (_, _) => Open("explorer.exe", AppPaths.Root));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => Shutdown());
@@ -231,6 +251,75 @@ public partial class App : Application
             ContextMenuStrip = menu,
         };
         _tray.DoubleClick += (_, _) => OpenSettings();
+    }
+
+    private readonly List<(Forms.ToolStripMenuItem Item, string Mode)> _coachItems = [];
+
+    /// <summary>Tray "Coach calls": On / Big mistakes only / Off. Saves Coach.Mode and applies it to the running session.</summary>
+    private Forms.ToolStripMenuItem BuildCoachMenu()
+    {
+        var parent = new Forms.ToolStripMenuItem("Coach calls");
+        foreach (var (label, mode) in new[] { ("On", "on"), ("Big mistakes only", "big"), ("Off", "off") })
+        {
+            var item = new Forms.ToolStripMenuItem(label, null, (_, _) => SetCoachMode(mode));
+            _coachItems.Add((item, mode));
+            parent.DropDownItems.Add(item);
+        }
+        RefreshCoachChecks(_engine!.Config);
+        return parent;
+    }
+
+    private void RefreshCoachChecks(EngineerConfig config)
+    {
+        foreach (var (item, mode) in _coachItems)
+            item.Checked = string.Equals(mode, config.Coach.Mode, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void SetCoachMode(string mode)
+    {
+        if (string.Equals(_engine!.Config.Coach.Mode, mode, StringComparison.OrdinalIgnoreCase)) return;
+        _engine.SaveConfig(c => c with { Coach = c.Coach with { Mode = mode } });
+        RefreshCoachChecks(_engine.Config);
+        // Applied live: a restart would wipe the race start mark, race lap count and strategist state.
+        _engine.Session?.SetCoachSettings(_engine.Config.Coach);
+    }
+
+    /// <summary>Tray "Debrief now": the result also appears in the overlay; tell the driver when there is nothing to say.</summary>
+    private async Task DebriefNowAsync()
+    {
+        var session = _engine!.Session;
+        if (session is null)
+        {
+            _tray?.ShowBalloonTip(4000, "RaceEngineer", "The engine isn't running yet.", Forms.ToolTipIcon.Warning);
+            return;
+        }
+        try
+        {
+            var debrief = await session.RequestDebriefAsync(false);
+            if (debrief is null)
+                _tray?.ShowBalloonTip(4000, "RaceEngineer", "No clean laps yet for a debrief.", Forms.ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Debrief now failed", ex);
+        }
+    }
+
+    /// <summary>Tray "Race length…": laps in this race; empty/Cancel = no change, 0 = unknown. Feeds the strategist's pit window.</summary>
+    private void AskRaceLength()
+    {
+        var session = _engine!.Session;
+        if (session is null)
+        {
+            _tray?.ShowBalloonTip(4000, "RaceEngineer", "The engine isn't running yet.", Forms.ToolTipIcon.Warning);
+            return;
+        }
+        var answer = Microsoft.VisualBasic.Interaction.InputBox("Race length in laps for this race (0 = unknown)", "RaceEngineer",
+            session.RaceLaps?.ToString() ?? "");
+        // Cancel and OK-with-empty both return "": leave the setting alone.
+        if (string.IsNullOrWhiteSpace(answer)) return;
+        if (int.TryParse(answer.Trim(), out var laps) && laps >= 0) session.SetRaceLaps(laps == 0 ? null : laps);
+        else _tray?.ShowBalloonTip(4000, "RaceEngineer", $"\"{answer.Trim()}\" isn't a number of laps.", Forms.ToolTipIcon.Warning);
     }
 
     private void ToggleSpeech()

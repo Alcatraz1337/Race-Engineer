@@ -9,6 +9,7 @@ using RaceEngineer.Core.Recording;
 using RaceEngineer.Core.Simulation;
 using RaceEngineer.Core.Speech;
 using RaceEngineer.Core.Storage;
+using RaceEngineer.Core.Strategy;
 using RaceEngineer.Forza;
 using RaceEngineer.Speech;
 
@@ -23,9 +24,11 @@ internal static class Program
               Show live FM8 telemetry status.
           record    [--port 5300] [--out file.rerc] [--forward host:port]
               Record raw FM8 Data Out packets (default folder %LOCALAPPDATA%\RaceEngineer\recordings).
-          replay    <file.rerc> [--speed 0] [--coach] [--ai] [--tts] [--db]
-              Replay a recording. Without --coach: list laps. With --coach: run the full engineer
+          replay    <file.rerc> [--speed 0] [--coach] [--strategy] [--race-laps N] [--ai] [--tts] [--db]
+              Replay a recording. Without --coach/--strategy: list laps. With --coach: run the full engineer
               (lap analysis + coaching) and print each lap's corner table and advice.
+              --strategy also runs the race strategist (implies --coach): prints its calls and a final debrief.
+              --race-laps N sets the race length for pit-window calls.
               --ai uses the AI Gateway (else rule templates), --tts speaks (implies realtime unless --speed),
               --db uses the real personal-best database instead of a throwaway one.
           simulate  [--port 5300] [--laps 8] [--speed 1] [--seed 1]
@@ -57,7 +60,7 @@ internal static class Program
             {
                 "listen" => await Listen(opts, record: false, cts.Token),
                 "record" => await Listen(opts, record: true, cts.Token),
-                "replay" when opts.Flag("coach") => await ReplayCoach(opts, cts.Token),
+                "replay" when opts.Flag("coach") || opts.Flag("strategy") => await ReplayCoach(opts, cts.Token),
                 "replay" => await Replay(opts, cts.Token),
                 "simulate" => await Simulate(opts, cts.Token),
                 "say" => await Say(string.Join(' ', opts.Positional)),
@@ -124,7 +127,11 @@ internal static class Program
         ISpeaker speaker = tts ? SpeakerFactory.Create(config.Speech, Console.WriteLine, config.GetSpeechApiKey()) : new ConsoleSpeaker();
         var coach = BuildCoach(config, opts.Flag("ai"));
 
-        var session = new EngineerSession(ForzaMotorsportSource.FromRecording(path, speed), store, coach, speaker, config);
+        var debriefer = BuildDebriefer(config, opts.Flag("ai"));
+
+        var session = new EngineerSession(ForzaMotorsportSource.FromRecording(path, speed), store, coach, speaker, config, debriefer: debriefer);
+        if (opts.Get("race-laps") is not null)
+            session.RaceLaps = opts.Int("race-laps", 0);
         session.LapCompleted += lap =>
         {
             if (!lap.IsCoachable)
@@ -132,8 +139,13 @@ internal static class Program
         };
         session.LapAnalyzed += PrintReport;
         session.AdviceReady += (a, r) => Console.WriteLine($"   >> lap {r.LapNumber} advice [{a.Source}]: {a.Text}");
+        session.StrategyCalled += u => Console.WriteLine($"   >> strategy [{u.Kind}]: {u.Text}");
+        // Automatic session-end debriefs and the final manual one all arrive here, each printed once.
+        session.DebriefReady += d => Console.WriteLine($"\n== Debrief [{d.Source}]: {d.Text}");
         await session.RunAsync(ct);
         await Task.WhenAll(session.PendingCoaching);
+        await Task.WhenAll(session.PendingDebriefs);
+        await session.RequestDebriefAsync(false);
         if (tts)
         {
             // Let queued speech play out.
@@ -172,6 +184,15 @@ internal static class Program
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         return new FallbackCoach(new AiCoach(http, config.Ai, config.GetApiKey), new RuleCoach(),
             TimeSpan.FromSeconds(config.Ai.TimeoutSeconds), m => Console.WriteLine("   !! " + m));
+    }
+
+    private static IDebriefer BuildDebriefer(EngineerConfig config, bool ai)
+    {
+        var rules = new RuleDebriefer(config.Strategy);
+        if (!ai) return rules;
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        return new FallbackDebriefer(new AiDebriefer(http, config.Ai, config.Strategy, config.GetApiKey), rules,
+            TimeSpan.FromSeconds(config.Strategy.DebriefTimeoutSeconds), m => Console.WriteLine("   !! " + m));
     }
 
     private static async Task<int> Simulate(Options opts, CancellationToken ct)
@@ -329,7 +350,7 @@ internal static class Program
 
 internal sealed class Options
 {
-    private static readonly HashSet<string> Flags = ["coach", "ai", "tts", "db"];
+    private static readonly HashSet<string> Flags = ["coach", "strategy", "ai", "tts", "db"];
     private readonly Dictionary<string, string> _named = new(StringComparer.OrdinalIgnoreCase);
     public List<string> Positional { get; } = [];
 

@@ -5,6 +5,7 @@ using RaceEngineer.Core.Coaching;
 using RaceEngineer.Core.Recording;
 using RaceEngineer.Core.Speech;
 using RaceEngineer.Core.Storage;
+using RaceEngineer.Core.Strategy;
 using RaceEngineer.Forza;
 using RaceEngineer.Speech;
 
@@ -39,7 +40,9 @@ public sealed class EngineHost : IDisposable
         IPEndPoint? forward = string.IsNullOrWhiteSpace(Config.ForwardTo) ? null : IPEndPoint.Parse(Config.ForwardTo);
         var source = ForzaMotorsportSource.FromUdp(Config.UdpPort, forward, _recorder is null ? null : _recorder.Write);
 
-        Session = new EngineerSession(source, _store, coach, _speaker, Config);
+        var debriefer = new FallbackDebriefer(new AiDebriefer(_http, Config.Ai, Config.Strategy, Config.GetApiKey),
+            new RuleDebriefer(Config.Strategy), TimeSpan.FromSeconds(Config.Strategy.DebriefTimeoutSeconds), Log.Warn);
+        Session = new EngineerSession(source, _store, coach, _speaker, Config, debriefer: debriefer) { DebriefFolder = AppPaths.Debriefs };
         Session.StateChanged += s => StateChanged?.Invoke(s);
         Session.FrameReceived += f => FrameReceived?.Invoke(f);
         _cts = new CancellationTokenSource();
@@ -64,8 +67,11 @@ public sealed class EngineHost : IDisposable
 
     public void Restart()
     {
+        // The race length belongs to the race, not the engine: keep it across a settings reload.
+        var raceLaps = Session?.RaceLaps;
         Stop();
         Start();
+        if (Session is not null) Session.RaceLaps = raceLaps;
     }
 
     public void Stop()

@@ -54,6 +54,13 @@ public static class SettingsSchema
     /// <summary>Config keys that are state, not settings.</summary>
     public static readonly IReadOnlySet<string> Hidden = new HashSet<string> { "AiApiKeyProtected", "FirstRunShown" };
 
+    /// <summary>Section name → page id for keys nobody declared yet.</summary>
+    private static readonly Dictionary<string, string> SectionPage = new()
+    {
+        [""] = "general", ["Ai"] = "ai", ["Speech"] = "voice", ["Overlay"] = "overlay", ["Hud"] = "hud",
+        ["Strategy"] = "strategy", ["Coach"] = "ai", ["Analysis"] = "analysis", ["Scheduler"] = "timing",
+    };
+
     private static SettingField F(string path, string label, FieldKind kind, string? help = null) => new(path, label, kind, help);
 
     public static IReadOnlyList<SettingsPage> Pages { get; } = WithUndeclared(
@@ -82,6 +89,13 @@ public static class SettingsSchema
                 F("Ai.MaxChars", "Max length", FieldKind.Integer, "Longer replies are rejected.") with { Min = 40, Max = 400, Unit = "chars" },
                 F("Ai.MaxOutputTokens", "Max output tokens", FieldKind.Integer, "Reasoning models spend part of this thinking: raise it if replies come back empty.") with { Min = 16, Max = 8192 },
                 F("Ai.Temperature", "Temperature", FieldKind.OptionalNumber, "Empty = don't send one (some reasoning models reject it).") with { Min = 0, Max = 2 },
+            ]),
+            new("Coach", [
+                F("Coach.Mode", "Coach calls", FieldKind.Choice, "Big mistakes only speaks on a new best, the first reference lap or a big loss in one corner. Off asks for no advice at all (no AI call).") with
+                {
+                    Choices = [new("on", "On"), new("big", "Big mistakes only"), new("off", "Off")],
+                },
+                F("Coach.BigLossSeconds", "Big mistake is at least", FieldKind.Number, "Time lost in a single corner, for \"Big mistakes only\".") with { Min = 0.1, Max = 3, Unit = "s" },
             ]),
         ]),
         new("voice", "Voice", "Text-to-speech and the radio sound",
@@ -136,6 +150,11 @@ public static class SettingsSchema
         [
             new("Panel", [
                 F("Overlay.Enabled", "Show the overlay", FieldKind.Toggle),
+                F("Overlay.Layout", "Layout", FieldKind.Choice, "Horizontal is one wide strip; switching to it moves the overlay just above the HUD.") with
+                {
+                    Choices = [new("vertical", "Vertical panel"), new("horizontal", "Horizontal strip (above the HUD)")],
+                    NeedsWindowRebuild = true,
+                },
                 F("Overlay.Opacity", "Background opacity", FieldKind.Slider, "Text always stays opaque.") with { Min = 0.2, Max = 1, Format = "0%", NeedsWindowRebuild = true },
                 F("Overlay.Scale", "Size", FieldKind.Slider) with { Min = 0.6, Max = 2.5, Format = "0.00×", NeedsWindowRebuild = true },
                 F("Overlay.Left", "Left", FieldKind.Number, "Easier: switch to interactive mode and drag it.") with { Unit = "px", NeedsWindowRebuild = true },
@@ -162,12 +181,32 @@ public static class SettingsSchema
                 F("Hud.TyreHot", "Tyres hot above", FieldKind.Number) with { Min = 0, Max = 200, Unit = "°C", NeedsWindowRebuild = true },
             ]),
         ]),
-        new("strategy", "Strategy", "Fuel and tyre-wear warnings",
+        new("strategy", "Strategy", "Race strategist, fuel and tyre warnings",
         [
             new("Warnings", [
                 F("Strategy.FuelLapsWarning", "Fuel warning below", FieldKind.Number) with { Min = 0, Max = 20, Unit = "laps" },
                 F("Strategy.FuelAverageLaps", "Fuel average over", FieldKind.Integer, "Laps used to estimate consumption.") with { Min = 1, Max = 10, Unit = "laps" },
-                F("Strategy.TireWearWarnings", "Tyre wear warnings at", FieldKind.NumberList, "Comma-separated, 0 = new, 1 = gone. E.g. 0.7, 0.85") with { Min = 0, Max = 1 },
+                F("Strategy.TireWearWarnings", "Tyre wear warnings at", FieldKind.NumberList, "Comma-separated, 0 = new, 1 = gone. E.g. 0.5, 0.7") with { Min = 0, Max = 1 },
+            ]),
+            new("Race strategist", [
+                F("Strategy.Enabled", "Race strategist", FieldKind.Toggle, "Live strategy calls, radio check, session debrief and the overlay strategy row. Only the lap-end low-fuel warning stays on."),
+                F("Strategy.PaceFadeSecondsPerLap", "Pace fade call at", FieldKind.Number) with { Min = 0.05, Max = 2, Unit = "s/lap" },
+                F("Strategy.PaceMinLaps", "Laps needed for a pace trend", FieldKind.Integer) with { Min = 3, Max = 20, Unit = "laps" },
+                F("Strategy.ConsistencyWindowSeconds", "Consistent when laps within", FieldKind.Number) with { Min = 0.05, Max = 2, Unit = "s" },
+                F("Strategy.TyreLimit", "Tyre wear limit", FieldKind.Slider, "Wear level the pit window is planned around.") with { Min = 0.3, Max = 1, Format = "0%" },
+                F("Strategy.ProjectionWarnLaps", "Warn when fuel or tyres end within", FieldKind.Integer) with { Min = 1, Max = 20, Unit = "laps" },
+                F("Strategy.MistakeLossSeconds", "Mistake counts above", FieldKind.Number) with { Min = 0.05, Max = 5, Unit = "s" },
+                F("Strategy.PositionHoldSeconds", "Position change must hold for", FieldKind.Number) with { Min = 0, Max = 30, Unit = "s" },
+                F("Strategy.PuddleDepth", "Puddle depth that counts as wet", FieldKind.Number) with { Min = 0, Max = 1 },
+                F("Strategy.WetRepeatLaps", "Repeat a wet warning after", FieldKind.Integer) with { Min = 1, Max = 50, Unit = "laps" },
+                F("Strategy.RadioCheckHotkey", "Radio check hotkey", FieldKind.Hotkey, "Click the box and press the new combination.") with { NeedsWindowRebuild = true },
+                F("Strategy.RaceStartHotkey", "Race start hotkey", FieldKind.Hotkey, "Marks the race start and counts race laps from there.") with { NeedsWindowRebuild = true },
+            ]),
+            new("Debrief", [
+                F("Strategy.DebriefAfterSeconds", "Debrief after a pause of", FieldKind.Integer) with { Min = 30, Max = 3600, Unit = "s" },
+                F("Strategy.DebriefMinLaps", "Minimum laps for a debrief", FieldKind.Integer) with { Min = 1, Max = 50, Unit = "laps" },
+                F("Strategy.DebriefMaxChars", "Debrief length limit", FieldKind.Integer) with { Min = 100, Max = 2000, Unit = "chars" },
+                F("Strategy.DebriefTimeoutSeconds", "AI debrief timeout", FieldKind.Integer) with { Min = 3, Max = 120, Unit = "s" },
             ]),
         ]),
         new("analysis", "Analysis", "Corner detection thresholds (advanced)",
@@ -216,13 +255,6 @@ public static class SettingsSchema
     }
 
     private static bool IsSection(Type t) => t.IsClass && t != typeof(string) && !t.IsArray;
-
-    /// <summary>Section name → page id for keys nobody declared yet.</summary>
-    private static readonly Dictionary<string, string> SectionPage = new()
-    {
-        [""] = "general", ["Ai"] = "ai", ["Speech"] = "voice", ["Overlay"] = "overlay", ["Hud"] = "hud",
-        ["Strategy"] = "strategy", ["Analysis"] = "analysis", ["Scheduler"] = "timing",
-    };
 
     private static IReadOnlyList<SettingsPage> WithUndeclared(List<SettingsPage> pages)
     {

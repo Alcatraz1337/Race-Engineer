@@ -49,6 +49,8 @@ public sealed record OverlaySettings
     /// <summary>Panel background opacity (text always stays opaque).</summary>
     public double Opacity { get; init; } = 0.92;
     public double Scale { get; init; } = 1.0;
+    /// <summary>"vertical" (tall panel) or "horizontal" (wide strip that sits above the HUD).</summary>
+    public string Layout { get; init; } = "vertical";
     /// <summary>Show/hide overlay.</summary>
     public string ToggleHotkey { get; init; } = "Ctrl+Shift+F9";
     /// <summary>Switch between click-through and interactive (to drag it or delete the PB).</summary>
@@ -87,6 +89,7 @@ public sealed record EngineerConfig
     public OverlaySettings Overlay { get; init; } = new();
     public HudSettings Hud { get; init; } = new();
     public StrategySettings Strategy { get; init; } = new();
+    public CoachSettings Coach { get; init; } = new();
     public AnalysisSettings Analysis { get; init; } = new();
     public SchedulerSettings Scheduler { get; init; } = new();
     public bool FirstRunShown { get; init; }
@@ -120,6 +123,12 @@ public sealed record EngineerConfig
         if (config.Scheduler.SecondsPerChar > 0.15f)
         {
             config = config with { Scheduler = config.Scheduler with { SecondsPerChar = 0.07f } };
+            config.Save(path);
+        }
+        // [0.7, 0.85] was the old default; the second level now equals the tyre limit, so move to the new default.
+        if (config.Strategy.TireWearWarnings is [0.7f, 0.85f])
+        {
+            config = config with { Strategy = config.Strategy with { TireWearWarnings = [0.5f, 0.7f] } };
             config.Save(path);
         }
         return config;

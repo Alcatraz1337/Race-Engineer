@@ -5,6 +5,22 @@ namespace RaceEngineer.Tests;
 public class ForzaPacketParserTests
 {
     [Fact]
+    public void Parses_sled_and_extended_dash_fields()
+    {
+        var b = new ForzaPacketBuilder().Velocity(1, 2, 3).AngularVelocity(4, 5, 6).Orientation(0.1f, 0.2f, 0.3f)
+            .SlipRatio(0.1f, 0.2f, 0.3f, 0.4f).Rumble(1, 0, 0, 1).Puddle(0.5f, 0, 0, 0.25f)
+            .SlipAngle(1.1f, 1.2f, 1.3f, 1.4f).CombinedSlip(2.1f, 2.2f, 2.3f, 2.4f)
+            .Power(300000).Torque(500).Boost(14).RaceTime(612.5f).Clutch(255).HandBrake(128)
+            .DrivingLine(-5).AiBrake(7).Build();
+        Assert.True(ForzaPacketParser.TryParse(b, out var p));
+        Assert.Equal(2f, p.VelocityY); Assert.Equal(6f, p.AngularVelocityZ); Assert.Equal(0.3f, p.Roll);
+        Assert.Equal(0.4f, p.TireSlipRatioRR); Assert.Equal(1, p.WheelOnRumbleStripRR); Assert.Equal(0.25f, p.WheelInPuddleDepthRR);
+        Assert.Equal(1.3f, p.TireSlipAngleRL); Assert.Equal(2.1f, p.TireCombinedSlipFL);
+        Assert.Equal(300000f, p.Power); Assert.Equal(500f, p.Torque); Assert.Equal(14f, p.Boost); Assert.Equal(612.5f, p.CurrentRaceTime);
+        Assert.Equal(255, p.Clutch); Assert.Equal(128, p.HandBrake); Assert.Equal(-5, p.NormalizedDrivingLine); Assert.Equal(7, p.NormalizedAIBrakeDifference);
+    }
+
+    [Fact]
     public void Parses_all_used_fields_from_fm8_packet()
     {
         var bytes = new ForzaPacketBuilder()

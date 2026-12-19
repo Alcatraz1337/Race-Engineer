@@ -35,8 +35,9 @@
                 <!-- Signature: lap-status stripe in timing colours. -->
                 <Border x:Name="Stripe" Grid.Column="0" CornerRadius="4,0,0,4" Background="#33FFFFFF" />
 
-                <StackPanel Grid.Column="1" Margin="12,9,12,10">
+                <StackPanel x:Name="Body" Grid.Column="1" Margin="12,9,12,10">
                     <!-- Lap time -->
+                    <StackPanel x:Name="LapSection">
                     <Grid>
                         <TextBlock x:Name="LapLabel" Style="{StaticResource Label}" Text="LAP —" VerticalAlignment="Top" Margin="0,4,0,0" />
                         <TextBlock x:Name="LapTime" HorizontalAlignment="Right" FontFamily="{StaticResource Num}"
@@ -59,9 +60,11 @@
                             <TextBlock x:Name="DeltaPrev" FontFamily="{StaticResource Num}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Dim}" Text="—" MinWidth="48" />
                         </StackPanel>
                     </Grid>
+                    </StackPanel>
 
                     <!-- Corners -->
                     <Border Height="1" Background="{StaticResource Rule}" Margin="0,8,0,6" />
+                    <StackPanel x:Name="CornerSection">
                     <ItemsControl x:Name="Corners">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -78,11 +81,12 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <TextBlock x:Name="NoCorners" FontFamily="{StaticResource Cjk}" FontSize="12" Foreground="{StaticResource Dim}" Text="Corner-by-corner comparison after your first lap" />
+                    <TextBlock x:Name="NoCorners" FontFamily="{StaticResource Cjk}" FontSize="12" Foreground="{StaticResource Dim}" Text="Corner-by-corner comparison after your first lap" TextWrapping="Wrap" />
+                    </StackPanel>
 
                     <!-- Engineer -->
                     <Border Height="1" Background="{StaticResource Rule}" Margin="0,7,0,6" />
-                    <Grid>
+                    <Grid x:Name="RadioSection">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -92,6 +96,13 @@
                                    TextWrapping="Wrap" LineHeight="20" Text="—" />
                     </Grid>
 
+                    <!-- Session debrief: shown until the next lap is completed -->
+                    <StackPanel x:Name="DebriefPanel" Visibility="Collapsed" Margin="0,7,0,0">
+                        <TextBlock x:Name="DebriefLabel" Style="{StaticResource Label}" Text="DEBRIEF" />
+                        <TextBlock x:Name="DebriefText" FontFamily="{StaticResource Cjk}" FontSize="12.5" Foreground="{StaticResource Ink}"
+                                   TextWrapping="Wrap" LineHeight="17" MaxHeight="153" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                    </StackPanel>
+
                     <!-- Car -->
                     <Border Height="1" Background="{StaticResource Rule}" Margin="0,7,0,6" />
                     <Grid>
@@ -99,7 +110,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
+                        <StackPanel x:Name="FuelSection" VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource Label}" Text="FUEL" />
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="Fuel" FontFamily="{StaticResource Num}" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource Ink}" Text="—" />
@@ -109,6 +120,10 @@
                         <!-- Turn indicator: next turn above, current in the middle, previous below. Built in code. -->
                         <StackPanel x:Name="TurnPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" />
                     </Grid>
+
+                    <!-- Strategist: position, fuel and tyre laps, pace trend, pit lap. Collapsed without a snapshot. -->
+                    <TextBlock x:Name="StrategyRow" Visibility="Collapsed" Margin="0,6,0,0" FontFamily="{StaticResource Num}" FontSize="12.5"
+                               Foreground="{StaticResource Dim}" TextWrapping="Wrap" />
 
                     <TextBlock x:Name="Status" Margin="0,7,0,0" FontFamily="{StaticResource Cjk}" FontSize="10.5" Foreground="{StaticResource Dim}"
                                TextTrimming="CharacterEllipsis" Text="Waiting for telemetry…" />
