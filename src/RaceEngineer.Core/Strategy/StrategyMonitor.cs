@@ -17,7 +17,7 @@ public sealed record StrategySettings
 /// </summary>
 public sealed class StrategyMonitor(StrategySettings? settings = null)
 {
-    private static readonly string[] TireNames = ["左前", "右前", "左后", "右后"];
+    private static readonly string[] TireNames = ["Front-left", "Front-right", "Rear-left", "Rear-right"];
     private readonly StrategySettings _s = settings ?? new StrategySettings();
     private readonly Queue<float> _fuelPerLap = new();
     private ComboKey? _combo;
@@ -76,7 +76,7 @@ public sealed class StrategyMonitor(StrategySettings? settings = null)
             if (laps < _s.FuelLapsWarning && whole < _fuelWarnedAtLaps)
             {
                 _fuelWarnedAtLaps = whole;
-                warnings.Add(whole <= 0 ? "燃油不够跑完这一圈了。" : $"燃油还能跑{whole}圈。");
+                warnings.Add(whole <= 0 ? "Not enough fuel to finish this lap." : (whole == 1 ? "Fuel for 1 more lap." : $"Fuel for {whole} more laps."));
             }
         }
 
@@ -90,7 +90,7 @@ public sealed class StrategyMonitor(StrategySettings? settings = null)
             if (level > _wearLevelWarned)
             {
                 _wearLevelWarned = level;
-                warnings.Add($"{TireNames[worst]}胎磨损{MathF.Round(w[worst] * 10)}成，注意轮胎。");
+                warnings.Add($"{TireNames[worst]} at {MathF.Round(w[worst] * 100)}% wear, look after it.");
             }
         }
         return warnings;

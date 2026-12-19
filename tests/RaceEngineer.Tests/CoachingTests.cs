@@ -71,15 +71,15 @@ public class CoachTests
         var r = Report(108.31f, Cmp(0.41f,
             new CornerComparison(2, 0.05f, 0, 0, 0, 100, 100),
             new CornerComparison(4, 0.3f, -14f, -1f, 2f, 80, 81)));
-        Assert.Equal("1:48.3，比最佳慢4成，主要丢在T4，刹车早了十几米，晚点刹。", RuleCoach.Advise(r));
+        Assert.Equal("1:48.3, 4 tenths off your best. Lost it into T4, braked 15m early, brake later.", RuleCoach.Advise(r));
     }
 
     [Fact]
     public void Rule_coach_min_speed_and_throttle()
     {
-        Assert.Contains("弯心慢了6公里",
+        Assert.Contains("6 km/h slow at the apex",
             RuleCoach.Advise(Report(100, Cmp(0.2f, new CornerComparison(3, 0.2f, 2f, -6f, 3f, 70, 76)))));
-        Assert.Contains("给油晚了25米",
+        Assert.Contains("throttle 25m late",
             RuleCoach.Advise(Report(100, Cmp(0.2f, new CornerComparison(3, 0.2f, 0f, 0f, 24f, 70, 70)))));
     }
 
@@ -87,19 +87,19 @@ public class CoachTests
     public void Rule_coach_picks_the_biggest_cause()
     {
         // 8 m early braking is real, but 34 m late on the throttle is the bigger story.
-        Assert.Contains("给油晚了35米",
+        Assert.Contains("throttle 35m late",
             RuleCoach.Advise(Report(100, Cmp(1f, new CornerComparison(5, 1f, -8f, 1f, 34f, 70, 69)))));
     }
 
     [Fact]
     public void Rule_coach_praises_new_pb_and_falls_back_to_previous()
     {
-        Assert.StartsWith("新最佳，1:39.8，快了2成", RuleCoach.Advise(Report(99.8f, Cmp(-0.2f), newPb: true)));
-        Assert.Contains("比上圈快3成", RuleCoach.Advise(Report(99.7f, prev: Cmp(-0.3f))));
+        Assert.StartsWith("New best, 1:39.8, 2 tenths quicker", RuleCoach.Advise(Report(99.8f, Cmp(-0.2f), newPb: true)));
+        Assert.Contains("3 tenths quicker than last lap", RuleCoach.Advise(Report(99.7f, prev: Cmp(-0.3f))));
         // A marginal corner without a clear cause isn't worth a tip on a PB lap.
-        Assert.Equal("新最佳，1:39.8，快了1成，保持这个节奏。",
+        Assert.Equal("New best, 1:39.8, 1 tenth quicker. Keep that rhythm.",
             RuleCoach.Advise(Report(99.8f, Cmp(-0.1f, new CornerComparison(4, 0.04f, 0, -1f, 0, 200, 201)), newPb: true)));
-        Assert.Equal("新最佳，1:39.8，快了1成。T2还能再晚点刹。",
+        Assert.Equal("New best, 1:39.8, 1 tenth quicker. T2: brake a bit later.",
             RuleCoach.Advise(Report(99.8f, Cmp(-0.1f, new CornerComparison(2, 0.08f, -12f, 0, 0, 90, 90)), newPb: true)));
     }
 
@@ -107,7 +107,7 @@ public class CoachTests
     public void Rule_coach_stays_short()
     {
         var r = Report(128.88f, Cmp(1.87f, new CornerComparison(12, 0.9f, 3f, -12f, 30f, 60, 72)));
-        Assert.True(RuleCoach.Advise(r).Length <= 45, RuleCoach.Advise(r));
+        Assert.True(RuleCoach.Advise(r).Length <= 110, RuleCoach.Advise(r));
     }
 
     private static JsonObject Input() => CoachInput.Build(Report(108.31f, Cmp(0.41f,

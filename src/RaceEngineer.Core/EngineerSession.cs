@@ -12,7 +12,7 @@ public sealed record CornerLine(string Name, float TimeDelta, string Note);
 /// <summary>Everything the overlay shows. Immutable snapshot.</summary>
 public sealed record OverlayState
 {
-    public string Status { get; init; } = "等待遥测…";
+    public string Status { get; init; } = "Waiting for telemetry…";
     public bool Receiving { get; init; }
     public string? Combo { get; init; }
     public int? LapNumber { get; init; }
@@ -84,7 +84,7 @@ public sealed class EngineerSession
         if (ok)
         {
             Log.Info($"Deleted personal best for {combo}");
-            Update(s => s with { PersonalBest = null, Status = "已删除这条个人最佳" });
+            Update(s => s with { PersonalBest = null, Status = "Personal best deleted" });
         }
         return ok;
     }
@@ -112,7 +112,7 @@ public sealed class EngineerSession
         {
             Scheduler.Tick();
             if (State.Receiving && (DateTime.UtcNow - _lastFrameAt).TotalSeconds > 2)
-                Update(s => s with { Receiving = false, Status = "无遥测（菜单/暂停，或未开启 Data Out）" });
+                Update(s => s with { Receiving = false, Status = "No telemetry (menu/paused, or Data Out is off)" });
         }
     }
 
@@ -148,7 +148,7 @@ public sealed class EngineerSession
             Update(s => s with
             {
                 Receiving = true,
-                Status = s.Receiving ? s.Status : "接收中",
+                Status = s.Receiving ? s.Status : "Receiving",
                 LapNumber = f.LapNumber,
                 TireTempC = f.TireTempC,
                 TireWear = f.TireWear,
@@ -182,7 +182,7 @@ public sealed class EngineerSession
             {
                 LastLapTime = lap.Trace.LapTime,
                 DeltaBest = null, DeltaPrevious = null, TopCorners = [],
-                Status = $"第 {lap.Trace.LapNumber} 圈不计（{Describe(lap)}）",
+                Status = $"Lap {lap.Trace.LapNumber} not counted ({Describe(lap)})",
             });
             return;
         }
@@ -197,7 +197,7 @@ public sealed class EngineerSession
             PersonalBest = _coordinator.LiveReference(report.Combo)?.LapTime ?? s.PersonalBest,
             LastLapWasPersonalBest = report.IsNewPersonalBest || report.IsFirstReference,
             TopCorners = primary is null ? [] : CoachInput.TopLosses(primary).Select(ToLine).ToList(),
-            Status = "接收中",
+            Status = "Receiving",
         });
 
         var task = Task.Run(async () =>
@@ -221,14 +221,14 @@ public sealed class EngineerSession
 
     private static string Describe(CompletedLap lap)
     {
-        if (lap.Kind == LapKind.Partial) return "不完整";
-        return string.Join("，", lap.Problems.Select(p => p switch
+        if (lap.Kind == LapKind.Partial) return "incomplete";
+        return string.Join(", ", lap.Problems.Select(p => p switch
         {
-            "rewind" => "用了倒带",
-            "gap" => "中途暂停",
-            "teleport" => "重置位置",
-            "distance" => "距离不对",
-            "no-time" => "没有圈速",
+            "rewind" => "rewind used",
+            "gap" => "paused mid-lap",
+            "teleport" => "position reset",
+            "distance" => "wrong distance",
+            "no-time" => "no lap time",
             _ => p,
         }));
     }
@@ -236,9 +236,9 @@ public sealed class EngineerSession
     public static CornerLine ToLine(CornerComparison c)
     {
         var notes = new List<string>();
-        if (c.BrakePointDelta is { } b && MathF.Abs(b) >= 5) notes.Add(b < 0 ? $"早刹{-b:F0}m" : $"晚刹{b:F0}m");
-        if (MathF.Abs(c.MinSpeedDelta) >= 2) notes.Add($"弯速{c.MinSpeedDelta:+0;-0}");
-        if (c.ThrottlePointDelta is { } t && MathF.Abs(t) >= 8) notes.Add(t > 0 ? $"晚给油{t:F0}m" : $"早给油{-t:F0}m");
+        if (c.BrakePointDelta is { } b && MathF.Abs(b) >= 5) notes.Add(b < 0 ? $"early brake {-b:F0}m" : $"late brake {b:F0}m");
+        if (MathF.Abs(c.MinSpeedDelta) >= 2) notes.Add($"apex {c.MinSpeedDelta:+0;-0}");
+        if (c.ThrottlePointDelta is { } t && MathF.Abs(t) >= 8) notes.Add(t > 0 ? $"late throttle {t:F0}m" : $"early throttle {-t:F0}m");
         return new CornerLine(c.Name, c.TimeDelta, string.Join(" ", notes));
     }
 

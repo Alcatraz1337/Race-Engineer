@@ -37,7 +37,7 @@ public class SchedulerTests
     {
         var speaker = new RecordingSpeaker();
         var s = new AnnouncementScheduler(speaker);
-        s.Enqueue(U("1:48.3，比最佳慢4成，主要丢在T4。", SpeechPriority.Coach, "coach"));
+        s.Enqueue(U("1:48.3, 4 tenths off your best. Lost it into T4.", SpeechPriority.Coach, "coach"));
 
         s.OnFrame(Frame(0, 150, throttle: 0.2f, brake: 0.8f), 500);   // braking
         s.OnFrame(Frame(16, 150, throttle: 1f), 100);                  // straight but too close to next corner
@@ -108,7 +108,7 @@ public class PreparingSchedulerTests
     {
         var speaker = new SlowSynth();
         var s = new AnnouncementScheduler(speaker);
-        s.Enqueue(new Utterance("短句", SpeechPriority.Coach, "coach", DateTime.UtcNow, TimeSpan.FromMinutes(1)));
+        s.Enqueue(new Utterance("Short line", SpeechPriority.Coach, "coach", DateTime.UtcNow, TimeSpan.FromMinutes(1)));
         s.OnFrame(Frame(0, 180), 2000);  // room for the estimate (~0.7 s) but audio not ready
         await Task.Delay(20);
         Assert.Empty(speaker.Said);
@@ -138,10 +138,10 @@ public class StrategyTests
         var m = new StrategyMonitor();
         Assert.Empty(m.OnLapCompleted(Lap(1.0f, 0.8f)));    // 4 laps left
         Assert.Empty(m.OnLapCompleted(Lap(0.8f, 0.6f)));    // 3
-        Assert.Equal(["燃油还能跑1圈。"], m.OnLapCompleted(Lap(0.6f, 0.39f)));  // 1.9
+        Assert.Equal(["Fuel for 1 more lap."], m.OnLapCompleted(Lap(0.6f, 0.39f)));  // 1.9
         Assert.Empty(m.OnLapCompleted(Lap(0.39f, 0.35f, wear: 0.2f))); // still 1.x after a slow lap: no repeat
-        Assert.Contains("燃油不够跑完这一圈了。", m.OnLapCompleted(Lap(0.35f, 0.12f)));
-        Assert.Equal(["左前胎磨损7成，注意轮胎。"], m.OnLapCompleted(Lap(0.12f, 0.12f, wear: 0.72f)));
+        Assert.Contains("Not enough fuel to finish this lap.", m.OnLapCompleted(Lap(0.35f, 0.12f)));
+        Assert.Equal(["Front-left at 72% wear, look after it."], m.OnLapCompleted(Lap(0.12f, 0.12f, wear: 0.72f)));
         Assert.Empty(m.OnLapCompleted(Lap(0.12f, 0.12f, wear: 0.75f)));
     }
 
@@ -227,10 +227,10 @@ public class SessionTests
 
         Assert.Equal(3, reports.Count); // the 4th lap never finishes
         Assert.True(reports[0].IsFirstReference);
-        Assert.Contains("已存为参考圈", advice[0]);
+        Assert.Contains("saved as reference", advice[0]);
         Assert.Equal(1, reports[1].VsBest!.WorstFirst.First().Number);
         Assert.Contains("T1", advice[1]);
-        Assert.Contains("刹车早了", advice[1]);
+        Assert.Contains("early", advice[1]);
         Assert.True(reports[2].TiedPersonalBest);
         Assert.NotNull(store.GetCornerMap(reports[0].Combo));
         Assert.Equal(ideal.Time[^1], store.GetPersonalBest(reports[0].Combo)!.LapTime, 3);

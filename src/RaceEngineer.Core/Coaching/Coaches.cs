@@ -72,24 +72,24 @@ public sealed class RuleCoach : ICoach
         {
             var tip = CoachInput.TopLosses(vb).FirstOrDefault(c => Diagnose(c) != Cause.None);
             return tip is null
-                ? $"新最佳，{t}，快了{SpeechText.Gap(vb.Delta)}，保持这个节奏。"
-                : $"新最佳，{t}，快了{SpeechText.Gap(vb.Delta)}。{tip.Name}还能{Action(tip)}。";
+                ? $"New best, {t}, {SpeechText.Gap(vb.Delta)} quicker. Keep that rhythm."
+                : $"New best, {t}, {SpeechText.Gap(vb.Delta)} quicker. {tip.Name}: {Action(tip)}.";
         }
         if (r.TiedPersonalBest)
-            return $"{t}，追平最佳，保持住。";
+            return $"{t}, matched your best. Hold that.";
         if (r.IsFirstReference)
-            return $"{t}，已存为参考圈，下圈开始对比。";
+            return $"{t}, saved as reference. Comparing from next lap.";
 
         var cmp = r.Primary;
         if (cmp is null)
-            return $"{t}，下圈开始对比。";
+            return $"{t}. Comparing from next lap.";
 
-        var refName = r.VsBest is not null ? "最佳" : "上圈";
-        var delta = cmp.Delta >= 0 ? $"比{refName}慢{SpeechText.Gap(cmp.Delta)}" : $"比{refName}快{SpeechText.Gap(cmp.Delta)}";
+        var refName = r.VsBest is not null ? "your best" : "last lap";
+        var delta = cmp.Delta >= 0 ? $"{SpeechText.Gap(cmp.Delta)} off {refName}" : $"{SpeechText.Gap(cmp.Delta)} quicker than {refName}";
         var worst = CoachInput.TopLosses(cmp).FirstOrDefault(c => c.TimeDelta >= 0.05f);
         if (worst is null)
-            return $"{t}，{delta}，没有明显丢时间的弯。";
-        return $"{t}，{delta}，主要丢在{worst.Name}，{Problem(worst)}。";
+            return $"{t}, {delta}, nothing big in the corners.";
+        return $"{t}, {delta}. Lost it into {worst.Name}, {Problem(worst)}.";
     }
 
     private enum Cause { None, EarlyBrake, LateBrakeSlowApex, SlowApex, LateThrottle }
@@ -111,21 +111,21 @@ public sealed class RuleCoach : ICoach
     /// <summary>What went wrong, with the fix.</summary>
     private static string Problem(CornerComparison c) => Diagnose(c) switch
     {
-        Cause.EarlyBrake => $"刹车早了{SpeechText.Meters(c.BrakePointDelta!.Value)}，晚点刹",
-        Cause.LateBrakeSlowApex => $"刹车晚了，弯心慢了{SpeechText.Kmh(c.MinSpeedDelta)}，早点刹",
-        Cause.SlowApex => $"弯心慢了{SpeechText.Kmh(c.MinSpeedDelta)}，多带点速度",
-        Cause.LateThrottle => $"给油晚了{SpeechText.Meters(c.ThrottlePointDelta!.Value)}，早点给油",
-        _ => $"丢了{SpeechText.Gap(c.TimeDelta)}",
+        Cause.EarlyBrake => $"braked {SpeechText.Meters(c.BrakePointDelta!.Value)} early, brake later",
+        Cause.LateBrakeSlowApex => $"braked late, {SpeechText.Kmh(c.MinSpeedDelta)} slow at the apex, brake earlier",
+        Cause.SlowApex => $"{SpeechText.Kmh(c.MinSpeedDelta)} slow at the apex, carry more speed",
+        Cause.LateThrottle => $"throttle {SpeechText.Meters(c.ThrottlePointDelta!.Value)} late, get on it earlier",
+        _ => $"lost {SpeechText.Gap(c.TimeDelta)}",
     };
 
-    /// <summary>Just the fix, for "T3 还能 ...".</summary>
+    /// <summary>Just the fix, for "T3: ...".</summary>
     private static string Action(CornerComparison c) => Diagnose(c) switch
     {
-        Cause.EarlyBrake => "再晚点刹",
-        Cause.LateBrakeSlowApex => "早点刹，多带弯速",
-        Cause.SlowApex => "多带点弯速",
-        Cause.LateThrottle => "再早点给油",
-        _ => "再快一点",
+        Cause.EarlyBrake => "brake a bit later",
+        Cause.LateBrakeSlowApex => "brake earlier, carry more speed",
+        Cause.SlowApex => "carry more apex speed",
+        Cause.LateThrottle => "get on the throttle earlier",
+        _ => "find a bit more",
     };
 }
 
