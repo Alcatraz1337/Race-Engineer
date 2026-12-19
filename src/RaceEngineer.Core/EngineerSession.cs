@@ -122,8 +122,13 @@ public sealed class EngineerSession
     /// <summary>Set (or clear, with null) the race length and confirm it on the radio when strategy is on.</summary>
     public void SetRaceLaps(int? laps)
     {
-        lock (_strategyLock) _strategist.RaceLaps = laps;
+        lock (_strategyLock)
+        {
+            _strategist.RaceLaps = laps;
+            if (_strategySettings.Enabled) SetStrategyStateLocked(s => s with { Strategy = _strategist.Snapshot() });
+        }
         if (!_strategySettings.Enabled) return;
+        StateChanged?.Invoke(State);
         var text = laps is > 0 ? $"Race length {LapsText(laps.Value)}." : "Race length cleared.";
         EnqueueStrategy(text, "race-length", TimeSpan.FromSeconds(20));
     }
@@ -137,12 +142,11 @@ public sealed class EngineerSession
     {
         JsonObject? ended;
         int? laps;
-        StrategySnapshot? snapshot;
         lock (_strategyLock)
         {
             ended = _strategist.MarkRaceStart(_lastSpeedKmh >= ParkedKmh);
             laps = _strategist.RaceLaps;
-            snapshot = _strategist.Snapshot();
+            if (_strategySettings.Enabled) SetStrategyStateLocked(s => s with { Strategy = _strategist.Snapshot() });
         }
         if (ended is not null)
         {
@@ -150,7 +154,7 @@ public sealed class EngineerSession
             Track(Task.Run(() => PublishDebriefAsync(ended, combo, speak: false)));
         }
         if (!_strategySettings.Enabled) return;
-        Update(s => s with { Strategy = snapshot });
+        StateChanged?.Invoke(State);
         var text = laps is > 0 ? $"Race start, {LapsText(laps.Value)}." : "Race start, race length not set.";
         EnqueueStrategy(text, "race-start", TimeSpan.FromSeconds(20));
     }
@@ -241,7 +245,8 @@ public sealed class EngineerSession
             Track(Task.Run(() => PublishDebriefAsync(sessionEnded, combo, speak: false)));
         }
         foreach (var w in frameCalls.Warnings) EnqueueWarning(w);
-        if (frameCalls.StrategyCall is { } live) EnqueueStrategy(live, "strategy-live", LapMaxAge());
+        // Each live rule has its own kind, so a second call never replaces a pending first one.
+        if (frameCalls.StrategyCall is { } live) EnqueueStrategy(live, "strategy-live:" + frameCalls.StrategyKey, LapMaxAge());
 
         if (_laps.Add(f) is { } lap)
         {
@@ -362,13 +367,13 @@ public sealed class EngineerSession
     private void StrategyLap(CompletedLap lap, LapReport? report)
     {
         LapCalls calls;
-        StrategySnapshot? snapshot;
         try
         {
             lock (_strategyLock)
             {
                 calls = _strategist.OnLapCompleted(lap, report);
-                snapshot = _strategist.Snapshot();
+                var snapshot = _strategist.Snapshot();
+                SetStrategyStateLocked(s => s with { Strategy = snapshot, Debrief = null, DebriefSource = null });
             }
         }
         catch (Exception ex)
@@ -383,7 +388,7 @@ public sealed class EngineerSession
             var pit = call.StartsWith("Box") || call.Contains("good to the end");
             EnqueueStrategy(call, "strategy", pit ? TimeSpan.FromMinutes(3) : LapMaxAge());
         }
-        Update(s => s with { Strategy = snapshot, Debrief = null, DebriefSource = null });
+        StateChanged?.Invoke(State);
     }
 
     /// <summary>A call about a lap is stale once the next lap is over: last completed lap time, else 2 minutes.</summary>
@@ -492,6 +497,15 @@ public sealed class EngineerSession
         if (MathF.Abs(c.MinSpeedDelta) >= 2) notes.Add($"apex {c.MinSpeedDelta:+0;-0}");
         if (c.ThrottlePointDelta is { } t && MathF.Abs(t) >= 8) notes.Add(t > 0 ? $"late throttle {t:F0}m" : $"early throttle {-t:F0}m");
         return new CornerLine(c.Name, c.TimeDelta, string.Join(" ", notes));
+    }
+
+    /// <summary>
+    /// Changes the state without raising <see cref="StateChanged"/>; called under the strategy lock so an older
+    /// strategy snapshot never overwrites a newer one. Raise <c>StateChanged(State)</c> after leaving the lock.
+    /// </summary>
+    private void SetStrategyStateLocked(Func<OverlayState, OverlayState> change)
+    {
+        lock (_stateLock) _state = change(_state);
     }
 
     private void Update(Func<OverlayState, OverlayState> change)

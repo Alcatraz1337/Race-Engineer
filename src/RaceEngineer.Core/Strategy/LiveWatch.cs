@@ -10,7 +10,8 @@ public sealed record LiveCall(string Text, bool Warning, string Key);
 /// stint. A threshold counts as said only once <see cref="MarkSpoken"/> is called for its key, so a call that
 /// was dropped unspoken (no budget left) is re-evaluated at the next check with current values. A value that moves
 /// back up (rewind) never re-fires a threshold already said. Wear thresholds re-arm only when wear dropped by more
-/// than 0.1 (a tyre change); a new stint re-arms fuel and heat.
+/// than 0.1 (a tyre change); a new stint re-arms fuel and heat. Wear levels at or above the tyre limit and fuel
+/// thresholds at or below the lap-end fuel warning are skipped: those warnings cover them.
 /// </summary>
 public sealed class LiveWatch(StrategySettings s, float tyreHotC)
 {
@@ -20,7 +21,10 @@ public sealed class LiveWatch(StrategySettings s, float tyreHotC)
     private const float MaxFrameGapSeconds = 1f;
     private const float MovingKmh = 5f;
     private static readonly string[] TyreNames = ["Front-left", "Front-right", "Rear-left", "Rear-right"];
-    private static readonly (int Fuel, string Text)[] FuelCalls = [(5, ""), (2, "")];
+    private static readonly int[] AllFuelCalls = [5, 2];
+    private readonly int[] _fuelCalls = AllFuelCalls.Where(t => t > s.FuelLapsWarning).ToArray();
+    // Ascending; key wear-i is _wearLevels[i].
+    private readonly float[] _wearLevels = s.TireWearWarnings.Where(l => l < s.TyreLimit).Order().ToArray();
 
     private long? _nextCheckMs;
     private long? _lastMs;
@@ -39,7 +43,7 @@ public sealed class LiveWatch(StrategySettings s, float tyreHotC)
         else if (key.StartsWith("wear-") && int.TryParse(key[5..], out var level))
             for (var j = 0; j <= level; j++) _wearFired.Add($"wear-{j}");
         else if (key.StartsWith("fuel-") && int.TryParse(key[5..], out var laps))
-            foreach (var (threshold, _) in FuelCalls.Where(c => c.Fuel >= laps)) _fired.Add($"fuel-{threshold}");
+            foreach (var threshold in _fuelCalls.Where(t => t >= laps)) _fired.Add($"fuel-{threshold}");
     }
 
     /// <summary>True when the call with this key has been said this stint (or its threshold was passed by a later call).</summary>
@@ -50,7 +54,7 @@ public sealed class LiveWatch(StrategySettings s, float tyreHotC)
         _ => _fired.Contains(key) || _wearFired.Contains(key),
     };
 
-    public IReadOnlyList<LiveCall> OnFrame(TelemetryFrame f, float? fuelLapsRemaining)
+    public IReadOnlyList<LiveCall> OnFrame(TelemetryFrame f, float? fuelLapsRemaining, int? raceLapsLeft = null)
     {
         var dt = _lastMs is { } last ? Math.Clamp((f.TimestampMs - last) / 1000f, 0f, MaxFrameGapSeconds) : 0f;
         _lastMs = f.TimestampMs;
@@ -68,7 +72,7 @@ public sealed class LiveWatch(StrategySettings s, float tyreHotC)
         var calls = new List<LiveCall>();
         if (f.TireWear is { } wear) Wear(wear, calls);
         Heat(calls);
-        if (fuelLapsRemaining is { } fuel) Fuel(fuel, calls);
+        if (fuelLapsRemaining is { } fuel) Fuel(fuel, raceLapsLeft, calls);
         return calls;
     }
 
@@ -109,9 +113,9 @@ public sealed class LiveWatch(StrategySettings s, float tyreHotC)
         var lowerOfAxle = Math.Min(w[axle], w[axle + 1]);
 
         // Several thresholds crossed at once: speak the highest, with the actual value.
-        for (var i = s.TireWearWarnings.Length - 1; i >= 0; i--)
+        for (var i = _wearLevels.Length - 1; i >= 0; i--)
         {
-            var threshold = s.TireWearWarnings[i];
+            var threshold = _wearLevels[i];
             if (w[worst] < threshold) continue;
             var key = $"wear-{i}";
             if (_wearFired.Contains(key)) break;
@@ -136,13 +140,16 @@ public sealed class LiveWatch(StrategySettings s, float tyreHotC)
         }
     }
 
-    private void Fuel(float laps, List<LiveCall> calls)
+    /// <param name="raceLapsLeft">Race laps still to run when a race length is set: silent while the fuel lasts.</param>
+    private void Fuel(float laps, int? raceLapsLeft, List<LiveCall> calls)
     {
         // The lowest threshold passed that hasn't been said; the text states the actual laps left.
-        var crossed = FuelCalls.Where(c => laps < c.Fuel && !_fired.Contains($"fuel-{c.Fuel}")).ToList();
+        var crossed = _fuelCalls.Where(t => laps < t && !_fired.Contains($"fuel-{t}")).ToList();
         if (crossed.Count == 0) return;
+        if (raceLapsLeft is { } left && laps >= left) return; // enough to the end: stays armed
         var whole = (int)MathF.Floor(laps);
-        var text = whole <= 0 ? "Not enough fuel to finish this lap." : whole == 1 ? "Fuel for 1 lap." : $"Fuel for {whole} laps.";
-        calls.Add(new LiveCall(text, false, $"fuel-{crossed.Min(c => c.Fuel)}"));
+        var text = whole <= 0 ? "Not enough fuel to finish this lap."
+            : $"Fuel for {(whole == 1 ? "1 lap" : $"{whole} laps")}{(raceLapsLeft is { } togo ? $", {togo} to go" : "")}.";
+        calls.Add(new LiveCall(text, false, $"fuel-{crossed.Min()}"));
     }
 }

@@ -381,7 +381,7 @@ public class SessionTests
         // Front wear climbs 0.12 a lap: it passes 0.5 early in the 5th lap, which never completes.
         var profiles = Enumerable.Range(0, 5).Select(_ => Track.DriveLap()).ToList();
         Feed(session, Track.GenerateFrames(profiles, new CarIdentity(1, 1, 700), 5, wearPerLap: 0.12f));
-        var live = Assert.Single(calls, c => c.Kind == "strategy-live");
+        var live = Assert.Single(calls, c => c.Kind.StartsWith("strategy-live:"));
         Assert.Matches(@"^Fronts at \d+ percent\.$", live.Text);
     }
 
@@ -594,5 +594,30 @@ public class SessionTests
         Assert.Empty(debriefs);
         Assert.Empty(calls);
         Assert.Null(session.State.Strategy);
+    }
+
+    [Fact]
+    public void Two_live_calls_due_together_are_both_kept()
+    {
+        var (session, _, calls, _) = NewSession(new EngineerConfig { Speech = new SpeechSettings { Enabled = false } });
+        var hotFronts = new TireQuad(115f, 115f, 80f, 80f);
+        // Fronts hot for 25 s; wear crosses 0.5 at the same 5 s check that finds the heat sustained.
+        for (var ms = 0L; ms <= 27_000; ms += 1000)
+            session.OnFrame(StrategyTestData.Frame(ms, wear: ms < 25_000 ? 0.3f : 0.52f) with { TireTempC = hotFronts });
+        var live = calls.Where(c => c.Kind.StartsWith("strategy-live")).ToList();
+        Assert.Equal(2, live.Count);
+        Assert.Equal(["strategy-live:heat-front", "strategy-live:wear-0"], live.Select(c => c.Kind).Order());
+        Assert.Equal(2, session.Scheduler.PendingCount); // neither replaced the other
+    }
+
+    [Fact]
+    public void Set_race_laps_updates_the_overlay_at_once()
+    {
+        var (session, _, _, _) = NewSession();
+        session.SetRaceLaps(15);
+        Assert.Equal(15, session.State.Strategy?.RaceLaps);
+        Assert.Equal(1, session.State.Strategy?.RaceLap);
+        session.SetRaceLaps(null);
+        Assert.Null(session.State.Strategy?.RaceLaps);
     }
 }

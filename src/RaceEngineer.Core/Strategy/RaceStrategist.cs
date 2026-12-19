@@ -10,17 +10,22 @@ public sealed record StrategySnapshot(int? Position, float? FuelLaps, string? Wo
 
 public sealed record LapCalls(IReadOnlyList<string> Warnings, string? StrategyCall);
 
-/// <summary>What one frame produced: an ended session (its debrief input), warnings, and at most one strategy call.</summary>
-public sealed record FrameCalls(JsonObject? EndedSession, IReadOnlyList<string> Warnings, string? StrategyCall);
+/// <summary>
+/// What one frame produced: an ended session (its debrief input), warnings, and at most one strategy call;
+/// <see cref="StrategyKey"/> names the rule behind that call (e.g. <c>wear-0</c>, <c>position</c>).
+/// </summary>
+public sealed record FrameCalls(JsonObject? EndedSession, IReadOnlyList<string> Warnings, string? StrategyCall,
+    string? StrategyKey = null);
 
 /// <summary>
 /// Composes the stint tracker and the pace, projection, position and wet analysers, and wraps the fuel/wear
-/// <see cref="StrategyMonitor"/>. Rules decide every call; at most <see cref="MaxStrategyCallsPerLap"/> strategy calls are spoken per lap, mid-lap and end-of-lap together.
+/// <see cref="StrategyMonitor"/>. Rules decide every call; at most <see cref="MaxStrategyCallsPerLap"/> strategy calls are spoken per lap, mid-lap and end-of-lap together
+/// (the lap-end pit window / box call and warnings are not counted).
 /// </summary>
 public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
 {
     private static readonly string[] TyreNames = ["Front-left", "Front-right", "Rear-left", "Rear-right"];
-    /// <summary>Strategy calls allowed per lap, live and lap-end combined. Warnings are not counted.</summary>
+    /// <summary>Strategy calls allowed per lap, live and lap-end combined. Warnings and the lap-end pit call are not counted.</summary>
     public const int MaxStrategyCallsPerLap = 2;
     private const int ConsistencyLaps = 4;
     private const float FadeRepeatStep = 0.1f;
@@ -166,7 +171,7 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (!s.Enabled) return debrief is null ? NoCalls : new FrameCalls(debrief, [], null);
 
         List<string>? warnings = null;
-        foreach (var call in _live.OnFrame(f, _monitor.FuelLapsRemaining))
+        foreach (var call in _live.OnFrame(f, _monitor.FuelLapsRemaining, RaceLapsLeft()))
         {
             if (call.Warning) (warnings ??= []).Add(call.Text);
             else
@@ -179,15 +184,21 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         // A big position move is a rank-1 candidate; recomputed each frame so a stale or dropped one never lingers.
         _liveDue.RemoveAll(d => d.Key == "position");
         if (_position.TakeImmediate() is { } moved) _liveDue.Add((1, moved, "position"));
-        var strategyCall = TakeLiveCall();
-        return debrief is null && warnings is null && strategyCall is null ? NoCalls : new FrameCalls(debrief, warnings ?? [], strategyCall);
+        var live = TakeLiveCall();
+        return debrief is null && warnings is null && live is null
+            ? NoCalls
+            : new FrameCalls(debrief, warnings ?? [], live?.Text, live?.Key);
     }
+
+    /// <summary>Race laps still to run (race-lap count since the mark, else laps completed); null without a race length.</summary>
+    private int? RaceLapsLeft() =>
+        RaceLaps is > 0 and var total ? Math.Max(0, total - (_raceLapsCompleted ?? _lapsCompleted)) : null;
 
     /// <summary>
     /// Takes the best-ranked waiting live call if the lap still has budget; the rest wait for the next check.
     /// Another source (mid-lap position) adds its own entries to <c>_liveDue</c> before this runs.
     /// </summary>
-    private string? TakeLiveCall()
+    private (string Text, string Key)? TakeLiveCall()
     {
         if (_callsThisLap >= MaxStrategyCallsPerLap || _liveDue.Count == 0) return null;
         var best = _liveDue.MinBy(c => c.Rank);
@@ -196,7 +207,7 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         else _live.MarkSpoken(best.Key);
         _liveDue.RemoveAll(d => _live.IsSpoken(d.Key)); // a lower threshold of the same kind is now moot
         _callsThisLap++;
-        return best.Text;
+        return (best.Text, best.Key);
     }
 
     public LapCalls OnLapCompleted(CompletedLap lap, LapReport? report)
@@ -226,10 +237,12 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (wetLine is not null) fresh.Add(new Candidate("wet", 2, wetLine, () => { }));
         if (stintLap.Clean && !stintLap.PitLap) fresh.AddRange(PaceAndProjectionCandidates(lap));
 
+        // The pit window / box call is exempt from the budget, like warnings.
         var pick = budget > 0
             ? fresh.Concat(_carried.Where(c => fresh.All(n => n.Key != c.Key))).MinBy(c => c.Rank)
-            : null;
-        _carried = fresh.Where(c => c != pick && c.Key != "position").ToList();
+            : fresh.FirstOrDefault(c => c.Key == "pit");
+        // A pit line is never carried: it is recomputed from the current lap count every lap.
+        _carried = fresh.Where(c => c != pick && c.Key is not ("position" or "pit")).ToList();
         pick?.Commit();
         return new LapCalls(warnings, pick?.Text);
     }

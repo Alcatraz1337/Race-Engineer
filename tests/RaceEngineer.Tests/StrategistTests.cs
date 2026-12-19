@@ -797,9 +797,9 @@ public class LiveWatchTests
     private static List<LiveCall> Run(LiveWatch w, params TelemetryFrame[] frames) =>
         frames.SelectMany(f => Take(w, f, null)).ToList();
 
-    private static List<LiveCall> Take(LiveWatch w, TelemetryFrame f, float? fuel)
+    private static List<LiveCall> Take(LiveWatch w, TelemetryFrame f, float? fuel, int? raceLapsLeft = null)
     {
-        var calls = w.OnFrame(f, fuel);
+        var calls = w.OnFrame(f, fuel, raceLapsLeft);
         foreach (var c in calls.Where(c => !c.Warning)) w.MarkSpoken(c.Key);
         return [.. calls];
     }
@@ -818,6 +818,21 @@ public class LiveWatchTests
     {
         var calls = Run(Watch(), F(0, W(0.3f, 0.3f, 0.48f, 0.4f)), F(5000, W(0.3f, 0.3f, 0.52f, 0.4f)));
         Assert.Equal("Rear-left at 52 percent.", Assert.Single(calls).Text);
+    }
+
+    [Fact]
+    public void Wear_levels_are_sorted_and_the_limit_level_is_left_to_the_warning()
+    {
+        var w = new LiveWatch(new StrategySettings { TireWearWarnings = [0.85f, 0.5f], TyreLimit = 0.85f }, 105f);
+        var first = Run(w, F(0, W(0.3f, 0.3f, 0.52f, 0.52f)));
+        Assert.Equal("Rears at 52 percent.", Assert.Single(first).Text);
+        var atLimit = Run(w, F(5000, W(0.3f, 0.3f, 0.86f, 0.86f)));
+        Assert.Equal("Rear-left at the limit, box soon.", Assert.Single(atLimit).Text);
+        Assert.True(atLimit[0].Warning);
+
+        var unsorted = new LiveWatch(new StrategySettings { TireWearWarnings = [0.7f, 0.5f], TyreLimit = 0.85f }, 105f);
+        Assert.Equal("Rears at 52 percent.", Assert.Single(Run(unsorted, F(0, W(0.3f, 0.3f, 0.52f, 0.52f)))).Text);
+        Assert.Equal("Rears at 72 percent.", Assert.Single(Run(unsorted, F(5000, W(0.3f, 0.3f, 0.72f, 0.72f)))).Text);
     }
 
     [Fact]
@@ -852,11 +867,46 @@ public class LiveWatchTests
     [Fact]
     public void Fuel_thresholds_call_five_then_two()
     {
-        var w = Watch();
+        var w = new LiveWatch(new StrategySettings { FuelLapsWarning = 1f }, 105f);
         var calls = new List<string>();
         var fuel = new float[] { 5.4f, 4.9f, 2.1f, 1.9f };
         for (var i = 0; i < fuel.Length; i++) calls.AddRange(Take(w, F(i * 5000L), fuel[i]).Select(c => c.Text));
         Assert.Equal(["Fuel for 4 laps.", "Fuel for 1 lap."], calls);
+    }
+
+    [Fact]
+    public void Fuel_threshold_at_or_below_the_lap_end_warning_is_skipped()
+    {
+        var w = Watch(); // FuelLapsWarning 2: the lap-end warning owns the 2-lap call
+        var calls = new List<string>();
+        var fuel = new float[] { 5.4f, 4.9f, 2.1f, 1.9f, 0.9f };
+        for (var i = 0; i < fuel.Length; i++) calls.AddRange(Take(w, F(i * 5000L), fuel[i]).Select(c => c.Text));
+        Assert.Equal(["Fuel for 4 laps."], calls);
+    }
+
+    [Fact]
+    public void Fuel_call_with_race_length_is_silent_while_fuel_lasts()
+    {
+        var w = Watch();
+        Assert.Empty(Take(w, F(0), 4.4f, raceLapsLeft: 4));
+        Assert.Empty(Take(w, F(5000), 4.2f, raceLapsLeft: 3));
+        Assert.Equal("Fuel for 4 laps, 5 to go.", Assert.Single(Take(Watch(), F(0), 4.4f, raceLapsLeft: 5)).Text);
+    }
+
+    [Fact]
+    public void Fuel_call_with_race_length_becomes_due_when_short()
+    {
+        var w = Watch();
+        Assert.Empty(Take(w, F(0), 4.4f, raceLapsLeft: 4));
+        Assert.Equal("Fuel for 3 laps, 4 to go.", Assert.Single(Take(w, F(5000), 3.9f, raceLapsLeft: 4)).Text);
+    }
+
+    [Fact]
+    public void Fuel_call_with_race_length_is_singular()
+    {
+        var w = new LiveWatch(new StrategySettings { FuelLapsWarning = 0f }, 105f);
+        Assert.Equal("Fuel for 1 lap, 2 to go.", Assert.Single(Take(w, F(0), 1.5f, raceLapsLeft: 2)).Text);
+        Assert.Equal("Not enough fuel to finish this lap.", Assert.Single(Take(Watch(), F(0), 0.5f, raceLapsLeft: 1)).Text);
     }
 
     [Fact]
@@ -1036,6 +1086,32 @@ public class RaceStrategistTests
         r.OnLapCompleted(StrategyTestData.Lap(1, 90f, fuelStart: 0.55f, fuelEnd: 0.45f, wear: 0.72f), null);
         var next = r.OnFrame(StrategyTestData.Frame(200_000, lap: 2, fuel: 0.34f, wear: 0.72f), null);
         Assert.Equal("Fuel for 3 laps.", next.StrategyCall);
+    }
+
+    [Fact]
+    public void Lap_end_box_call_is_exempt_from_the_budget()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        r.OnFrame(StrategyTestData.Frame(0, fuel: 0.66f, wear: 0.4f), null);
+        Assert.NotNull(r.OnFrame(StrategyTestData.Frame(5000, fuel: 0.64f, wear: 0.52f), null).StrategyCall);
+        Assert.NotNull(r.OnFrame(StrategyTestData.Frame(10_000, fuel: 0.62f, wear: 0.72f), null).StrategyCall); // budget spent
+        var end = r.OnLapCompleted(StrategyTestData.Lap(0, 90f, fuelStart: 0.66f, fuelEnd: 0.60f, wear: 0.72f), null);
+        Assert.Equal("Box in 10 laps, fuel won't make the end.", end.StrategyCall);
+    }
+
+    [Fact]
+    public void Live_fuel_call_counts_race_laps_left()
+    {
+        var shortRace = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 3 };
+        var longRace = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 10 };
+        foreach (var r in new[] { shortRace, longRace })
+        {
+            r.OnFrame(StrategyTestData.Frame(0, fuel: 0.6f), null);
+            r.OnLapCompleted(StrategyTestData.Lap(0, 90f, fuelStart: 0.6f, fuelEnd: 0.5f), null); // 0.1 a lap, 5 laps left
+        }
+        // 4.4 laps of fuel: 2 to go in the short race (enough), 9 to go in the long one.
+        Assert.Null(shortRace.OnFrame(StrategyTestData.Frame(100_000, lap: 1, fuel: 0.44f), null).StrategyCall);
+        Assert.Equal("Fuel for 4 laps, 9 to go.", longRace.OnFrame(StrategyTestData.Frame(100_000, lap: 1, fuel: 0.44f), null).StrategyCall);
     }
 
     [Fact]
