@@ -18,7 +18,8 @@ public enum SpeechPriority
 {
     Info = 0,
     Coach = 1,
-    Warning = 2,
+    Strategy = 2,
+    Warning = 3,
 }
 
 /// <param name="Kind">Only one pending message per kind (a newer coach message replaces an older one).</param>

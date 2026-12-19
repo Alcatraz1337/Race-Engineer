@@ -2,15 +2,6 @@ using RaceEngineer.Core.Laps;
 
 namespace RaceEngineer.Core.Strategy;
 
-public sealed record StrategySettings
-{
-    /// <summary>Warn when estimated fuel laps drop below this.</summary>
-    public float FuelLapsWarning { get; init; } = 2f;
-    /// <summary>Warn when any tire's wear passes these levels (0 = new, 1 = gone).</summary>
-    public float[] TireWearWarnings { get; init; } = [0.7f, 0.85f];
-    public int FuelAverageLaps { get; init; } = 3;
-}
-
 /// <summary>
 /// Low-priority fuel and tire-wear watch. Speaks only when something is about to become a problem,
 /// and never repeats a warning unless things get worse. Tire temperatures are overlay-only.
