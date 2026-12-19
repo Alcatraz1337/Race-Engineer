@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- App version: shown in the exe's properties and used as the installer version. -->
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>RaceEngineer</Product>
     <Company>LUO Yiming</Company>
     <Copyright>Copyright © 2026 LUO Yiming</Copyright>
