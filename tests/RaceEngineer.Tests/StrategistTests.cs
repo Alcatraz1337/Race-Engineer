@@ -741,6 +741,35 @@ public class RaceStrategistTests
     }
 
     [Fact]
+    public void Rewind_of_seventeen_seconds_does_not_reset()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        for (var n = 0; n < 4; n++) Run(r, n, raceTime: 150f * (n + 1));
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(500_000, raceTime: 583f), null));
+        Assert.Equal(20, r.RaceLaps);
+        Assert.Equal(4, r.BuildDebriefInput()["laps"]!.GetValue<int>());
+        Assert.Equal(4, r.CleanLapsSinceDebrief);
+    }
+
+    [Fact]
+    public void Restart_to_near_zero_resets()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        for (var n = 0; n < 4; n++) Run(r, n, raceTime: 150f * (n + 1));
+        Assert.NotNull(r.OnFrame(StrategyTestData.Frame(500_000, raceTime: 2f), null));
+    }
+
+    [Fact]
+    public void Large_drop_resets()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        for (var n = 0; n < 4; n++) Run(r, n, raceTime: 79f);
+        var input = r.OnFrame(StrategyTestData.Frame(500_000, raceTime: 36f), null);
+        Assert.NotNull(input);
+        Assert.Null(r.RaceLaps);
+    }
+
+    [Fact]
     public void Unknown_race_time_does_not_reset_or_debrief()
     {
         var r = new RaceStrategist(new StrategySettings(), 105f);

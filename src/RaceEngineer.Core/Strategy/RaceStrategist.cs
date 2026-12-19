@@ -22,7 +22,9 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     private const float SteadySlope = 0.1f;
     private const float SlideRatioOverMean = 1.25f;
     private const float KerbFramesPerLap = 10f;
-    private const float RaceClockResetSeconds = 5f;
+    // FM8 rewinds wind the race clock back by up to ~17 s; restarts drop to ~0 or by tens of seconds.
+    private const float RaceClockBigDropSeconds = 30f;
+    private const float RaceClockRestartAtSeconds = 5f;
 
     /// <summary>A possible call for this lap; <c>Commit</c> records it as spoken.</summary>
     private sealed record Candidate(string Key, int Rank, string Text, Action Commit);
@@ -49,7 +51,7 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     public int CleanLapsSinceDebrief => _cleanSinceDebrief;
 
     /// <summary>
-    /// Non-null when this frame ended a session (combo change, or the race clock dropped by more than 5 s) that has
+    /// Non-null when this frame ended a session (combo change, or the race clock restarted: dropped by more than 30 s, or to under 5 s) that has
     /// at least <see cref="StrategySettings.DebriefMinLaps"/> clean laps since the last debrief: that session's debrief input.
     /// </summary>
     public JsonObject? OnFrame(TelemetryFrame f, int? corner)
@@ -57,7 +59,8 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         JsonObject? debrief = null;
         float? raceTime = f.RaceTime is > 0 ? f.RaceTime : null; // FM sends 0 outside races
         var comboChanged = _combo is { } c && c != f.Combo;
-        var clockReset = _raceTime is { } prev && raceTime is { } cur && prev - cur > RaceClockResetSeconds;
+        var clockReset = _raceTime is { } prev && raceTime is { } cur
+            && (prev - cur > RaceClockBigDropSeconds || (cur < RaceClockRestartAtSeconds && prev - cur > RaceClockRestartAtSeconds));
         if (comboChanged || clockReset)
         {
             debrief = ResetSession();
