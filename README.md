@@ -13,7 +13,8 @@ shows them on a transparent overlay. Design docs:
 dotnet publish src/RaceEngineer.App -c Release -o publish/app
 dotnet publish src/RaceEngineer.Cli -c Release -o publish/app
 
-# 2. (Optional) set an AI key; without one the coach uses rule-based lines
+# 2. (Optional) set an AI key; without one the coach uses rule-based lines.
+#    Easiest: tray icon → Settings → AI coach (any provider). Or for the default Vercel AI Gateway:
 publish\app\re.exe set-key <Vercel AI Gateway key>
 publish\app\re.exe test-ai          # see the AI's reply and latency
 
@@ -40,7 +41,26 @@ Run the game in **borderless window** mode; exclusive fullscreen covers the over
 | Show/hide overlay and HUD (temporary, doesn't change tray settings) | `Ctrl+Shift+F9` |
 | Overlay interactive (drag it, delete the PB); press again to go back to click-through | `Ctrl+Shift+F10` |
 
-Tray menu: voice on/off, overlay on/off, HUD on/off, set AI key, open config file, reload config, open data folder, exit.
+Tray menu: **Settings…** (also on double-click, or start `RaceEngineer.exe --settings`), voice on/off, overlay on/off,
+HUD on/off, AI coach settings, open config file, reload config, open data folder, exit.
+
+### Settings window
+
+Every config key is editable there, grouped into General, AI coach, Voice, Overlay, HUD, Strategy, Analysis and Call
+timing. Values are checked as you type; Apply/Save writes only what you changed and restarts the engine (overlay and HUD
+are rebuilt when their look or hotkeys change). Hotkeys are recorded by clicking the box and pressing the combination.
+
+**AI coach** works with any of three API formats:
+
+| Format | Endpoint | Typical providers |
+|---|---|---|
+| OpenAI-compatible · Chat Completions | `POST {base}/chat/completions` | Vercel AI Gateway, OpenAI, OpenRouter, Gemini, Groq, DeepSeek, Mistral, xAI, Ollama, LM Studio, vLLM |
+| OpenAI Responses-compatible | `POST {base}/responses` | OpenAI, Azure OpenAI v1, OpenRouter, other Responses servers |
+| Anthropic Messages | `POST {base}/messages` (`x-api-key`) | Anthropic |
+
+Pick a provider preset (fills base URL and format) or "Custom endpoint". The model drop-down is filled from
+`GET {base}/models` with the ↻ button; the search box filters it, and you can still type any model id. "Test connection"
+sends one short request with the unsaved values and shows the reply and latency. Local servers (localhost) need no key.
 
 ### Reading the overlay
 
@@ -114,7 +134,11 @@ one. Corner detection and comparison thresholds live in the config's `Analysis` 
 | `UdpPort` | default 5300 |
 | `Hud` | `Enabled`, `Left`/`Top` (`null` = centred), `Scale`, `Opacity`, `ShiftAt`, `TraceSeconds`, `TyreCold`/`TyreHot` |
 | `ForwardTo` | e.g. `"127.0.0.1:5301"` forwards raw packets to SimHub etc.; `null` = off |
-| `Ai.Model` | default `anthropic/claude-haiku-5.5` (via Vercel AI Gateway); any Gateway model works |
+| `Ai.Enabled` | `false` = rule-based lines only, no network |
+| `Ai.Format` | `ChatCompletions` (default), `Responses` or `AnthropicMessages` |
+| `Ai.BaseUrl` | up to `/v1`, default `https://ai-gateway.vercel.sh/v1` |
+| `Ai.Model` | default `anthropic/claude-haiku-5.5` (via Vercel AI Gateway) |
+| `Ai.MaxOutputTokens` / `Ai.Temperature` | default 150 / 0.4; `null` temperature = not sent (some reasoning models reject it) |
 | `Ai.TimeoutSeconds` | default 4; on timeout the rule-based line is used |
 | `Speech.Engine` | `kokoro` (default) or `windows` (built-in voice, less memory) |
 | `Speech.KokoroSpeakerId` | 0 maple (US female, default), 1 sol (US female), 2 vale (British female) |
@@ -126,8 +150,9 @@ one. Corner detection and comparison thresholds live in the config's `Analysis` 
 | `Strategy.TireWearWarnings` | tyre wear warning levels, default 0.7 / 0.85 |
 | `Overlay.*` | position, background opacity, scale, hotkeys |
 
-The AI key is stored in the config encrypted with Windows DPAPI, so only your Windows user can decrypt it; the
-`AI_GATEWAY_API_KEY` environment variable takes priority.
+The AI key is stored in the config encrypted with Windows DPAPI, so only your Windows user can decrypt it. The
+`AI_GATEWAY_API_KEY` environment variable takes priority for the Vercel AI Gateway and is used when no key is saved;
+it does not override a key saved for another provider.
 
 ## Where data lives
 

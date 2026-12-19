@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -131,13 +129,22 @@ public sealed class RuleCoach : ICoach
 
 public sealed record AiSettings
 {
+    /// <summary>Off = rule-based lines only, no network.</summary>
+    public bool Enabled { get; init; } = true;
+    /// <summary>Preset id from <see cref="AiProviders"/> (only used to prefill the settings window).</summary>
+    public string Provider { get; init; } = "vercel";
+    public AiApiFormat Format { get; init; } = AiApiFormat.ChatCompletions;
     public string BaseUrl { get; init; } = "https://ai-gateway.vercel.sh/v1";
     public string Model { get; init; } = "anthropic/claude-haiku-5.5";
     public double TimeoutSeconds { get; init; } = 4;
     public int MaxChars { get; init; } = 140;
+    /// <summary>Reasoning models spend part of this on thinking: raise it if replies come back empty.</summary>
+    public int MaxOutputTokens { get; init; } = 150;
+    /// <summary>Null = don't send (some reasoning models reject a temperature).</summary>
+    public double? Temperature { get; init; } = 0.4;
 }
 
-/// <summary>Calls an OpenAI-compatible chat endpoint (Vercel AI Gateway) and validates the reply against the data.</summary>
+/// <summary>Asks the configured AI endpoint (any <see cref="AiApiFormat"/>) and validates the reply against the data.</summary>
 public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<string?> apiKey) : ICoach
 {
     public const string SystemPrompt = """
@@ -157,35 +164,18 @@ public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<s
 
     public async Task<CoachAdvice?> AdviseAsync(LapReport report, CancellationToken ct)
     {
+        if (!settings.Enabled || string.IsNullOrWhiteSpace(settings.Model))
+            return null;
         var key = apiKey();
-        if (string.IsNullOrWhiteSpace(key))
+        if (string.IsNullOrWhiteSpace(key) && !AiClient.IsLocal(settings.BaseUrl))
             return null;
         // Nothing to compare against (first lap on this combo): no facts to ground the AI, the template is enough.
         if (report.Primary is null || report.IsFirstReference)
             return null;
 
         var input = CoachInput.Build(report);
-        var body = new JsonObject
-        {
-            ["model"] = settings.Model,
-            ["max_tokens"] = 150,
-            ["temperature"] = 0.4,
-            ["messages"] = new JsonArray
-            {
-                new JsonObject { ["role"] = "system", ["content"] = SystemPrompt },
-                new JsonObject { ["role"] = "user", ["content"] = input.ToJsonString() },
-            },
-        };
-
-        using var req = new HttpRequestMessage(HttpMethod.Post, settings.BaseUrl.TrimEnd('/') + "/chat/completions")
-        {
-            Content = JsonContent.Create(body),
-        };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        using var resp = await http.SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
-        var text = doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
+        var text = await AiClient.From(http, settings, key)
+            .CompleteAsync(settings.Model, SystemPrompt, input.ToJsonString(), settings.MaxOutputTokens, settings.Temperature, ct);
         var cleaned = Clean(text);
         var problem = Validate(cleaned, input, settings.MaxChars);
         if (problem is not null)

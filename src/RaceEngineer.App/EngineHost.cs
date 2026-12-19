@@ -21,6 +21,8 @@ public sealed class EngineHost : IDisposable
     private DeferredSpeaker? _speaker;
 
     public EngineerConfig Config { get; private set; } = EngineerConfig.Load();
+    /// <summary>Shared client (the settings window lists models and tests the connection with it).</summary>
+    public HttpClient Http => _http;
     public EngineerSession? Session { get; private set; }
 
     public event Action<OverlayState>? StateChanged;
@@ -56,7 +58,7 @@ public sealed class EngineHost : IDisposable
                 StateChanged?.Invoke(session.State with { Status = $"Engine error: {ex.Message} (is port {Config.UdpPort} in use?)" });
             }
         });
-        Log.Info($"Engine started: UDP {Config.UdpPort}, AI {(Config.GetApiKey() is null ? "no key (rule templates)" : Config.Ai.Model)}, " +
+        Log.Info($"Engine started: UDP {Config.UdpPort}, AI {(!Config.Ai.Enabled ? "off (rule templates)" : Config.GetApiKey() is null && !AiClient.IsLocal(Config.Ai.BaseUrl) ? "no key (rule templates)" : $"{Config.Ai.Model} via {Config.Ai.Format} {Config.Ai.BaseUrl}")}, " +
                  $"recording {(Config.AutoRecord ? "on" : "off")}, forward {Config.ForwardTo ?? "off"}");
     }
 

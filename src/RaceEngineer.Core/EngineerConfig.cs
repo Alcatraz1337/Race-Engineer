@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using RaceEngineer.Core.Analysis;
 using RaceEngineer.Core.Coaching;
@@ -70,7 +71,7 @@ public sealed record EngineerConfig
     /// <summary>Record every session's raw packets for later replay/tuning.</summary>
     public bool AutoRecord { get; init; } = true;
     public AiSettings Ai { get; init; } = new();
-    /// <summary>DPAPI-encrypted (current Windows user) AI Gateway key. Env var AI_GATEWAY_API_KEY overrides.</summary>
+    /// <summary>DPAPI-encrypted (current Windows user) AI API key. Env var AI_GATEWAY_API_KEY overrides.</summary>
     public string? AiApiKeyProtected { get; init; }
     public SpeechSettings Speech { get; init; } = new();
     public OverlaySettings Overlay { get; init; } = new();
@@ -114,12 +115,32 @@ public sealed record EngineerConfig
         return config;
     }
 
+    /// <summary>Editable JSON tree of the config (the settings window edits this, then <see cref="FromJson"/>).</summary>
+    public JsonObject ToJsonObject() => JsonSerializer.SerializeToNode(this, Json)!.AsObject();
+
+    public static EngineerConfig FromJson(JsonNode node) => node.Deserialize<EngineerConfig>(Json) ?? new EngineerConfig();
+
     public void Save(string? path = null) => File.WriteAllText(path ?? AppPaths.Config, JsonSerializer.Serialize(this, Json));
 
-    public string? GetApiKey()
+    public string? GetApiKey() => ResolveApiKey(GetSavedApiKey(), Ai.BaseUrl);
+
+    /// <summary>
+    /// The env var AI_GATEWAY_API_KEY wins for the Vercel AI Gateway, and stands in when no key is saved;
+    /// a key saved for another provider is not overridden by it.
+    /// </summary>
+    public static string? ResolveApiKey(string? savedKey, string baseUrl)
     {
         var env = Environment.GetEnvironmentVariable("AI_GATEWAY_API_KEY");
-        if (!string.IsNullOrWhiteSpace(env)) return env;
+        if (!string.IsNullOrWhiteSpace(env) && (string.IsNullOrWhiteSpace(savedKey) || baseUrl.Contains("ai-gateway.vercel.sh", StringComparison.OrdinalIgnoreCase)))
+            return env;
+        return string.IsNullOrWhiteSpace(savedKey) ? null : savedKey;
+    }
+
+    public static bool ApiKeyFromEnvironment => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AI_GATEWAY_API_KEY"));
+
+    /// <summary>The saved (DPAPI) key only, ignoring the environment override.</summary>
+    public string? GetSavedApiKey()
+    {
         if (string.IsNullOrEmpty(AiApiKeyProtected) || !OperatingSystem.IsWindows()) return null;
         try
         {

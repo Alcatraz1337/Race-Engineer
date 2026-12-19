@@ -25,27 +25,38 @@ public partial class App : Application
         Run the game in borderless window mode. Exclusive fullscreen covers the overlay.
 
         Hotkeys: {1} shows/hides the overlay, {2} toggles interactive mode (drag it, delete the PB).
-        The tray menu sets the AI key and turns voice and overlay on or off. Without an AI key the coach uses rule-based lines.
+        Settings (double-click the tray icon) configure everything: AI provider and model, voice, overlay, HUD, hotkeys.
+        Without an AI key the coach uses rule-based lines.
         """;
 
+    private const string OpenSettingsEventName = @"Local\RaceEngineer.OpenSettings";
     private Mutex? _single;
+    private EventWaitHandle? _openSettingsSignal;
     private EngineHost? _engine;
     private OverlayWindow? _overlay;
     private HudWindow? _hud;
     private Forms.ToolStripMenuItem? _hudItem;
     private Forms.NotifyIcon? _tray;
     private Forms.ToolStripMenuItem? _speechItem, _overlayItem;
+    private SettingsWindow? _settings;
+    private OverlayState? _lastState;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        var wantsSettings = e.Args.Any(a => a.Equals("--settings", StringComparison.OrdinalIgnoreCase));
         _single = new Mutex(true, @"Local\RaceEngineer.App", out var first);
         if (!first)
         {
-            MessageBox.Show("RaceEngineer is already running (see the tray icon).", "RaceEngineer");
+            // Already running: ask that instance to open its settings (the "RaceEngineer Settings" shortcut does this).
+            if (wantsSettings && EventWaitHandle.TryOpenExisting(OpenSettingsEventName, out var signal))
+                using (signal) signal.Set();
+            else
+                MessageBox.Show("RaceEngineer is already running (see the tray icon).", "RaceEngineer");
             Shutdown();
             return;
         }
+        ListenForOpenSettings();
 
         // The game owns the machine: we run below normal priority.
         Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
@@ -64,24 +75,13 @@ public partial class App : Application
 
         _engine = new EngineHost();
         var config = _engine.Config;
-        _overlay = new OverlayWindow(config.Overlay);
-        _overlay.DeletePersonalBestRequested += () => _engine.Session?.DeleteCurrentPersonalBest();
-        _overlay.Moved += (x, y) => _engine.SaveConfig(c => c with { Overlay = c.Overlay with { Left = x, Top = y } });
-        _overlay.HotkeyFailed += spec =>
+        _engine.StateChanged += s => Dispatcher.BeginInvoke(() =>
         {
-            Log.Warn($"Hotkey {spec} unavailable (in use by another app?)");
-            Dispatcher.BeginInvoke(() => _tray?.ShowBalloonTip(6000, "RaceEngineer",
-                $"Hotkey {spec} is taken by another program. Change it under Overlay in the config file, or use the tray menu.", Forms.ToolTipIcon.Warning));
-        };
-        _overlay.ToggleHotkeyPressed += ToggleAllOverlays;
-        _overlay.InteractHotkeyPressed += ToggleInteractive;
-        _engine.StateChanged += s => Dispatcher.BeginInvoke(() => _overlay.Apply(s));
-        if (config.Overlay.Enabled) _overlay.Show();
-
-        _hud = new HudWindow(config.Hud);
-        _hud.Moved += (x, y) => _engine.SaveConfig(c => c with { Hud = c.Hud with { Left = x, Top = y } });
-        _engine.FrameReceived += _hud.Feed.Push; // thread-safe; the HUD drains it once per rendered frame
-        if (config.Hud.Enabled) _hud.Show();
+            _lastState = s;
+            _overlay?.Apply(s);
+        });
+        _engine.FrameReceived += f => _hud?.Feed.Push(f); // thread-safe; the HUD drains it once per rendered frame
+        CreateWindows(config);
 
         BuildTray();
         _engine.Start();
@@ -93,6 +93,85 @@ public partial class App : Application
             _engine.SaveConfig(c => c with { FirstRunShown = true });
         }
         OfferTtsDownload(config);
+        if (wantsSettings) OpenSettings();
+    }
+
+    /// <summary>A second launch with --settings signals this event; open the settings window here.</summary>
+    private void ListenForOpenSettings()
+    {
+        _openSettingsSignal = new EventWaitHandle(false, EventResetMode.AutoReset, OpenSettingsEventName);
+        var signal = _openSettingsSignal;
+        new Thread(() =>
+        {
+            try
+            {
+                while (signal.WaitOne())
+                    Dispatcher.BeginInvoke(() => OpenSettings());
+            }
+            catch (ObjectDisposedException) { }
+        }) { IsBackground = true, Name = "OpenSettingsSignal" }.Start();
+    }
+
+    /// <summary>Overlay and HUD read their settings once, so a settings change rebuilds them.</summary>
+    private void CreateWindows(EngineerConfig config)
+    {
+        _overlay = new OverlayWindow(config.Overlay);
+        _overlay.DeletePersonalBestRequested += () => _engine!.Session?.DeleteCurrentPersonalBest();
+        _overlay.Moved += (x, y) => _engine!.SaveConfig(c => c with { Overlay = c.Overlay with { Left = x, Top = y } });
+        _overlay.HotkeyFailed += spec =>
+        {
+            Log.Warn($"Hotkey {spec} unavailable (in use by another app?)");
+            Dispatcher.BeginInvoke(() => _tray?.ShowBalloonTip(6000, "RaceEngineer",
+                $"Hotkey {spec} is taken by another program. Pick another one in Settings → Overlay.", Forms.ToolTipIcon.Warning));
+        };
+        _overlay.ToggleHotkeyPressed += ToggleAllOverlays;
+        _overlay.InteractHotkeyPressed += ToggleInteractive;
+        if (_lastState is not null) _overlay.Apply(_lastState);
+        if (config.Overlay.Enabled) _overlay.Show();
+
+        _hud = new HudWindow(config.Hud);
+        _hud.Moved += (x, y) => _engine!.SaveConfig(c => c with { Hud = c.Hud with { Left = x, Top = y } });
+        if (config.Hud.Enabled) _hud.Show();
+    }
+
+    private void OpenSettings(string? page = null)
+    {
+        if (_settings is not null)
+        {
+            if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
+            _settings.Activate();
+            return;
+        }
+        _settings = new SettingsWindow(EngineerConfig.Load(), _engine!.Http, page);
+        _settings.Applied += ApplySettings;
+        _settings.Closed += (_, _) => _settings = null;
+        _settings.Show();
+        _settings.Activate();
+    }
+
+    private void ApplySettings(SettingsChange change)
+    {
+        var config = change.Config;
+        var old = _engine!.Config;
+        if (change.RebuildWindows || old.Overlay.ToggleHotkey != config.Overlay.ToggleHotkey || old.Overlay.InteractHotkey != config.Overlay.InteractHotkey)
+        {
+            _overlay?.Close();
+            _hud?.Close();
+            CreateWindows(config);
+        }
+        else
+        {
+            if (config.Overlay.Enabled != _overlay!.IsVisible) _overlay.ToggleVisible();
+            if (config.Hud.Enabled != _hud!.IsVisible)
+            {
+                if (config.Hud.Enabled) _hud.Show();
+                else _hud.Hide();
+            }
+        }
+        _engine.Restart();
+        _speechItem!.Checked = config.Speech.Enabled;
+        _overlayItem!.Checked = _overlay!.IsVisible;
+        _hudItem!.Checked = _hud!.IsVisible;
     }
 
     private void OfferTtsDownload(EngineerConfig config)
@@ -125,6 +204,10 @@ public partial class App : Application
     private void BuildTray()
     {
         var menu = new Forms.ContextMenuStrip();
+        var settingsItem = new Forms.ToolStripMenuItem("Settings…", null, (_, _) => OpenSettings());
+        settingsItem.Font = new Drawing.Font(settingsItem.Font, Drawing.FontStyle.Bold);
+        menu.Items.Add(settingsItem);
+        menu.Items.Add(new Forms.ToolStripSeparator());
         _speechItem = new Forms.ToolStripMenuItem("Voice", null, (_, _) => ToggleSpeech()) { Checked = _engine!.Config.Speech.Enabled };
         _overlayItem = new Forms.ToolStripMenuItem("Overlay", null, (_, _) => ToggleOverlay()) { Checked = _engine.Config.Overlay.Enabled };
         menu.Items.Add(_speechItem);
@@ -133,7 +216,7 @@ public partial class App : Application
         menu.Items.Add(_hudItem);
         menu.Items.Add(new Forms.ToolStripMenuItem("Overlay interactive (drag / delete PB)", null, (_, _) => ToggleInteractive()));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Set AI key…", null, (_, _) => SetApiKey());
+        menu.Items.Add("AI coach settings…", null, (_, _) => OpenSettings("ai"));
         menu.Items.Add("Open config file", null, (_, _) => Open("notepad.exe", AppPaths.Config));
         menu.Items.Add("Reload config", null, (_, _) => _engine.Restart());
         menu.Items.Add("Open data folder (recordings/logs)", null, (_, _) => Open("explorer.exe", AppPaths.Root));
@@ -147,7 +230,7 @@ public partial class App : Application
             Visible = true,
             ContextMenuStrip = menu,
         };
-        _tray.DoubleClick += (_, _) => ToggleOverlay();
+        _tray.DoubleClick += (_, _) => OpenSettings();
     }
 
     private void ToggleSpeech()
@@ -194,18 +277,6 @@ public partial class App : Application
         if (_hud!.IsVisible || !on) _hud.SetInteractive(on);
     }
 
-    private void SetApiKey()
-    {
-        var hasEnv = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AI_GATEWAY_API_KEY"));
-        var dlg = new ApiKeyWindow(_engine!.Config.AiApiKeyProtected is not null, hasEnv);
-        if (dlg.ShowDialog() == true && dlg.EnteredKey is { } key)
-        {
-            _engine.SaveConfig(c => c.WithApiKey(key));
-            _engine.Restart();
-            _tray?.ShowBalloonTip(3000, "RaceEngineer", "AI key saved.", Forms.ToolTipIcon.Info);
-        }
-    }
-
     private static void Open(string exe, string arg)
     {
         try { Process.Start(new ProcessStartInfo(exe, $"\"{arg}\"") { UseShellExecute = true }); }
@@ -238,6 +309,7 @@ public partial class App : Application
             _tray.Dispose();
         }
         _engine?.Dispose();
+        _openSettingsSignal?.Dispose();
         _single?.Dispose();
         base.OnExit(e);
     }
