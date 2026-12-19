@@ -106,8 +106,8 @@
                                 <TextBlock FontFamily="{StaticResource Cjk}" FontSize="11" Foreground="{StaticResource Dim}" Text=" laps" VerticalAlignment="Bottom" Margin="0,0,0,4" />
                             </StackPanel>
                         </StackPanel>
-                        <!-- Tires as seen from above: FL FR / RL RR -->
-                        <UniformGrid x:Name="Tires" Grid.Column="1" Rows="2" Columns="2" />
+                        <!-- Turn indicator: next turn above, current in the middle, previous below. Built in code. -->
+                        <StackPanel x:Name="TurnPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" />
                     </Grid>
 
                     <TextBlock x:Name="Status" Margin="0,7,0,0" FontFamily="{StaticResource Cjk}" FontSize="10.5" Foreground="{StaticResource Dim}"

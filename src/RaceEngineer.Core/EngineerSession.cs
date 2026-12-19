@@ -25,8 +25,12 @@ public sealed record OverlayState
     public string? Advice { get; init; }
     public string? AdviceSource { get; init; }
     public float? FuelLaps { get; init; }
-    public TireQuad? TireTempC { get; init; }
-    public TireQuad? TireWear { get; init; }
+    /// <summary>Corner the car is in or about to enter (switches ahead of the braking point); null without a corner map.</summary>
+    public int? CurrentCorner { get; init; }
+    /// <summary>Corners in this combo's map, numbered 1..CornerCount; 0 without a map.</summary>
+    public int CornerCount { get; init; }
+    /// <summary>Seconds lost (+) or gained (−) per corner number on the last analysed lap.</summary>
+    public IReadOnlyDictionary<int, float> CornerDeltas { get; init; } = new Dictionary<int, float>();
 }
 
 /// <summary>
@@ -46,6 +50,8 @@ public sealed class EngineerSession
     private ComboKey? _locatorCombo;
     private volatile bool _locatorDirty;
     private ComboKey? _currentCombo;
+    private int? _lastCorner;
+    private readonly AnalysisSettings _analysis;
     private long _lastUiUpdateMs;
     private DateTime _lastFrameAt = DateTime.MinValue;
 
@@ -62,6 +68,7 @@ public sealed class EngineerSession
         Func<DateTime>? clock = null)
     {
         _source = source;
+        _analysis = config.Analysis;
         _coordinator = new LapCoordinator(store, config.Analysis);
         _laps = new LapRecorder(_coordinator.TrackLength);
         _coach = coach;
@@ -125,7 +132,11 @@ public sealed class EngineerSession
             _currentCombo = f.Combo;
             Log.Info($"Combo {f.Combo}");
             var pb = _coordinator.LiveReference(f.Combo);
-            Update(s => s with { Combo = f.Combo.ToString(), PersonalBest = pb?.LapTime });
+            Update(s => s with
+            {
+                Combo = f.Combo.ToString(), PersonalBest = pb?.LapTime,
+                CurrentCorner = null, CornerDeltas = new Dictionary<int, float>(),
+            });
         }
 
         _strategy.OnFrame(f);
@@ -137,10 +148,21 @@ public sealed class EngineerSession
             _locatorDirty = false;
             _locatorCombo = f.Combo;
             var reference = _coordinator.LiveReference(f.Combo);
-            _locator = reference is null ? null : new TrackLocator(reference, _coordinator.CornerMap(f.Combo));
+            var map = _coordinator.CornerMap(f.Combo);
+            _locator = reference is null ? null : new TrackLocator(reference, map, _analysis);
+            var count = map?.Corners.Count ?? 0;
+            Update(s => s with { CornerCount = count });
         }
-        var toNext = _locator?.Locate(f.Position, f.LapNumber).ToNextEntry;
-        Scheduler.OnFrame(f, toNext);
+        var where = _locator?.Locate(f.Position, f.LapNumber);
+        Scheduler.OnFrame(f, where?.ToNextEntry);
+
+        var corner = where?.Corner;
+        if (corner != _lastCorner)
+        {
+            // Pushed immediately (not on the 250 ms tick) so the turn indicator flips right at the boundary.
+            _lastCorner = corner;
+            Update(s => s with { CurrentCorner = corner });
+        }
 
         if (f.TimestampMs - _lastUiUpdateMs >= 250 || f.TimestampMs < _lastUiUpdateMs)
         {
@@ -150,8 +172,6 @@ public sealed class EngineerSession
                 Receiving = true,
                 Status = s.Receiving ? s.Status : "Receiving",
                 LapNumber = f.LapNumber,
-                TireTempC = f.TireTempC,
-                TireWear = f.TireWear,
                 FuelLaps = _strategy.FuelLapsRemaining,
             });
         }
@@ -197,6 +217,7 @@ public sealed class EngineerSession
             PersonalBest = _coordinator.LiveReference(report.Combo)?.LapTime ?? s.PersonalBest,
             LastLapWasPersonalBest = report.IsNewPersonalBest || report.IsFirstReference,
             TopCorners = primary is null ? [] : CoachInput.TopLosses(primary).Select(ToLine).ToList(),
+            CornerDeltas = primary is null ? s.CornerDeltas : primary.Corners.ToDictionary(c => c.Number, c => c.TimeDelta),
             Status = "Receiving",
         });
 

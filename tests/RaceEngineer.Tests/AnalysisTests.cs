@@ -125,4 +125,41 @@ public class AnalysisTests
         Assert.All(cmp.Corners, c => Assert.InRange(c.TimeDelta, -0.05f, 0.05f));
         Assert.All(cmp.Corners, c => Assert.InRange(c.BrakePointDelta ?? 0, -4f, 4f));
     }
+
+    [Fact]
+    public void Locator_switches_to_each_turn_before_its_braking_point_and_wraps_at_the_line()
+    {
+        var reference = Record(0, Track.DriveLap())[0].Trace;
+        var corners = CornerDetector.Detect(reference);
+        var map = new CornerMap(reference.Combo, corners);
+        var settings = new AnalysisSettings();
+        var locator = new TrackLocator(reference, map, settings);
+
+        var seen = new List<int>();
+        var flips = new List<(int Corner, float ToEntry)>();
+        foreach (var p in reference.Points)
+        {
+            var at = locator.Locate(p.Position, 1);
+            var c = at.Corner!.Value;
+            if (seen.Count == 0 || seen[^1] != c)
+            {
+                if (seen.Count > 0) flips.Add((c, at.ToNextEntry!.Value));
+                seen.Add(c);
+            }
+        }
+
+        // Starts in the last corner's segment (run to the line), then 1..N in order, never back.
+        Assert.Equal(new[] { corners.Count }.Concat(corners.Select(c => c.Number)), seen);
+        // Each flip happens about one lead-in before that corner's entry.
+        Assert.All(flips, f => Assert.InRange(f.ToEntry, settings.SegmentLeadInM - 5, settings.SegmentLeadInM + 1));
+    }
+
+    [Fact]
+    public void Locator_without_map_reports_no_turn()
+    {
+        var reference = Record(0, Track.DriveLap())[0].Trace;
+        var at = new TrackLocator(reference, null).Locate(reference.Points[10].Position, 1);
+        Assert.Null(at.Corner);
+        Assert.Null(at.ToNextEntry);
+    }
 }

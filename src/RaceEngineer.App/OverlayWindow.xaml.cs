@@ -21,12 +21,10 @@ public partial class OverlayWindow : Window
     private static readonly Brush Dim = Frozen(0x7C, 0x8C, 0x99);
     private static readonly Brush Ink = Frozen(0xE8, 0xEE, 0xF2);
     private static readonly Brush Idle = Frozen(0x33, 0x44, 0x52);
-    private static readonly Brush Cold = Frozen(0x5A, 0xB0, 0xFF);
-    private static readonly Brush Hot = Frozen(0xFF, 0x6B, 0x4A);
 
     private const int HotkeyToggle = 1, HotkeyInteract = 2;
     private readonly OverlaySettings _settings;
-    private readonly TireCell[] _tires = [new("FL"), new("FR"), new("RL"), new("RR")];
+    private readonly TurnIndicator _turns;
     private IntPtr _hwnd;
     private bool _interactive;
 
@@ -47,7 +45,7 @@ public partial class OverlayWindow : Window
         var alpha = (byte)(255 * Math.Clamp(settings.Opacity, 0.2, 1.0));
         Frame.Background = new SolidColorBrush(Color.FromArgb(alpha, 0x0E, 0x1A, 0x24));
         Scale.ScaleX = Scale.ScaleY = Math.Clamp(settings.Scale, 0.6, 2.5);
-        foreach (var t in _tires) Tires.Children.Add(t.Element);
+        _turns = new TurnIndicator(TurnPanel);
         SourceInitialized += OnSourceInitialized;
         MouseLeftButtonDown += (_, e) =>
         {
@@ -101,12 +99,7 @@ public partial class OverlayWindow : Window
         Fuel.Text = s.FuelLaps is { } f ? f.ToString(f < 10 ? "0.0" : "0") : "—";
         Fuel.Foreground = s.FuelLaps is < 2f ? Amber : Ink;
 
-        if (s.TireTempC is { } temps)
-        {
-            float[] tc = [temps.FL, temps.FR, temps.RL, temps.RR];
-            float?[] wear = s.TireWear is { } w ? [w.FL, w.FR, w.RL, w.RR] : [null, null, null, null];
-            for (var i = 0; i < 4; i++) _tires[i].Set(tc[i], wear[i]);
-        }
+        _turns.Set(s.CurrentCorner, s.CornerCount, s.CornerDeltas);
 
         Status.Text = s.Combo is null ? s.Status : $"{s.Status} · {s.Combo}";
     }
@@ -199,56 +192,6 @@ public partial class OverlayWindow : Window
         var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
         brush.Freeze();
         return brush;
-    }
-
-    /// <summary>One tire: temperature number tinted cold/ok/hot, wear as a thin bar.</summary>
-    private sealed class TireCell
-    {
-        private readonly TextBlock _temp;
-        private readonly Border _wearFill;
-        private readonly Border _wearTrack;
-
-        public FrameworkElement Element { get; }
-
-        public TireCell(string name)
-        {
-            _temp = new TextBlock
-            {
-                FontFamily = new FontFamily("Bahnschrift SemiCondensed, Bahnschrift"),
-                FontSize = 13,
-                Foreground = Dim,
-                Text = "—",
-                HorizontalAlignment = HorizontalAlignment.Center,
-                ToolTip = name,
-            };
-            _wearFill = new Border { Background = Ink, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
-            _wearTrack = new Border { Height = 2, Width = 34, Background = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)), Child = _wearFill };
-            var stack = new StackPanel { Margin = new Thickness(3, 1, 3, 2) };
-            stack.Children.Add(_temp);
-            stack.Children.Add(_wearTrack);
-            Element = new Border
-            {
-                Width = 42,
-                Margin = new Thickness(2),
-                CornerRadius = new CornerRadius(3),
-                Background = new SolidColorBrush(Color.FromArgb(0x26, 255, 255, 255)),
-                Child = stack,
-            };
-        }
-
-        public void Set(float tempC, float? wear)
-        {
-            _temp.Text = $"{tempC:0}°";
-            // Rough window for road-racing tires; display only (never spoken).
-            _temp.Foreground = tempC < 65 ? Cold : tempC > 105 ? Hot : Ink;
-            _wearTrack.Visibility = wear is null ? Visibility.Collapsed : Visibility.Visible;
-            if (wear is { } w)
-            {
-                // Bar shows remaining tread: full = new.
-                _wearFill.Width = 34 * Math.Clamp(1 - w, 0, 1);
-                _wearFill.Background = w > 0.7 ? Amber : Ink;
-            }
-        }
     }
 
     private const uint ModNoRepeat = 0x4000;
