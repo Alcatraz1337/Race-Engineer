@@ -193,6 +193,7 @@ public static class SettingsSchema
                 F("Strategy.PuddleDepth", "Puddle depth that counts as wet", FieldKind.Number) with { Min = 0, Max = 1 },
                 F("Strategy.WetRepeatLaps", "Repeat a wet warning after", FieldKind.Integer) with { Min = 1, Max = 50, Unit = "laps" },
                 F("Strategy.RadioCheckHotkey", "Radio check hotkey", FieldKind.Hotkey, "Click the box and press the new combination.") with { NeedsWindowRebuild = true },
+                F("Strategy.RaceStartHotkey", "Race start hotkey", FieldKind.Hotkey, "Marks the race start and counts race laps from there.") with { NeedsWindowRebuild = true },
             ]),
             new("Debrief", [
                 F("Strategy.DebriefAfterSeconds", "Debrief after a pause of", FieldKind.Integer) with { Min = 30, Max = 3600, Unit = "s" },

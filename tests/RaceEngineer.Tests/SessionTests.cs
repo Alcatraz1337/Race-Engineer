@@ -419,6 +419,42 @@ public class SessionTests
     }
 
     [Fact]
+    public void Set_race_laps_confirms_on_radio()
+    {
+        var (session, _, calls, _) = NewSession();
+        session.SetRaceLaps(15);
+        var c = Assert.Single(calls);
+        Assert.Equal("Race length 15 laps.", c.Text);
+        Assert.Equal("race-length", c.Kind);
+        Assert.Equal(TimeSpan.FromSeconds(20), c.MaxAge);
+        Assert.Equal(15, session.RaceLaps);
+        session.SetRaceLaps(1);
+        Assert.Equal("Race length 1 lap.", calls[1].Text);
+        session.SetRaceLaps(null);
+        Assert.Equal("Race length cleared.", calls[2].Text);
+        Assert.Null(session.RaceLaps);
+    }
+
+    [Fact]
+    public async Task Race_start_confirms_and_shows_old_debrief_unspoken()
+    {
+        var (session, clock, calls, debriefs) = NewSession();
+        var spoken = new List<Utterance>();
+        session.Scheduler.Spoken += u => { lock (spoken) spoken.Add(u); };
+        session.RaceLaps = 15;
+        Feed(session, Laps(5));
+        session.MarkRaceStart();
+        await AllDebriefs(session);
+        Assert.Single(debriefs);
+        Assert.Equal(debriefs[0].Text, session.State.Debrief);
+        var start = Assert.Single(calls, c => c.Kind == "race-start");
+        Assert.Equal("Race start, 15 laps.", start.Text);
+        clock.Now = clock.Now.AddSeconds(5);
+        for (var i = 0; i < 20; i++) session.Tick();
+        lock (spoken) Assert.DoesNotContain(spoken, u => u.Kind == "debrief");
+    }
+
+    [Fact]
     public void Radio_check_is_enqueued()
     {
         var (session, _, calls, _) = NewSession();

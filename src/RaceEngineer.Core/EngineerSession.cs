@@ -55,6 +55,8 @@ public sealed class EngineerSession
     private readonly Func<DateTime> _clock;
     private readonly Lock _strategyLock = new();
     private bool _idleDebriefFired;
+    private float _lastSpeedKmh;
+    private const float ParkedKmh = 5f;
     private float? _lastLapSeconds;
     private readonly Lock _stateLock = new();
     private OverlayState _state = new();
@@ -105,12 +107,50 @@ public sealed class EngineerSession
     /// <summary>Automatic debriefs in flight (session end, idle); awaited by tests and the CLI.</summary>
     public List<Task> PendingDebriefs { get; } = [];
 
-    /// <summary>Race length in laps, for pit-window calls; cleared when the combo changes after it was used for a lap.</summary>
+    /// <summary>Race length in laps, for pit-window calls; kept across combo changes. Setting it is silent; see <see cref="SetRaceLaps"/>.</summary>
     public int? RaceLaps
     {
         get { lock (_strategyLock) return _strategist.RaceLaps; }
         set { lock (_strategyLock) _strategist.RaceLaps = value; }
     }
+
+    /// <summary>Set (or clear, with null) the race length and confirm it on the radio when strategy is on.</summary>
+    public void SetRaceLaps(int? laps)
+    {
+        lock (_strategyLock) _strategist.RaceLaps = laps;
+        if (!_strategySettings.Enabled) return;
+        var text = laps is > 0 ? $"Race length {LapsText(laps.Value)}." : "Race length cleared.";
+        EnqueueStrategy(text, "race-length", TimeSpan.FromSeconds(20));
+    }
+
+    /// <summary>
+    /// The driver marks the race start: the session so far is debriefed (shown, not spoken) and race laps are counted
+    /// from here. Pressed parked (under 5 km/h) the lap in progress is race lap 1; while moving, counting starts at
+    /// the next line crossing.
+    /// </summary>
+    public void MarkRaceStart()
+    {
+        JsonObject? ended;
+        int? laps;
+        StrategySnapshot? snapshot;
+        lock (_strategyLock)
+        {
+            ended = _strategist.MarkRaceStart(_lastSpeedKmh >= ParkedKmh);
+            laps = _strategist.RaceLaps;
+            snapshot = _strategist.Snapshot();
+        }
+        if (ended is not null)
+        {
+            var combo = _currentCombo;
+            Track(Task.Run(() => PublishDebriefAsync(ended, combo, speak: false)));
+        }
+        if (!_strategySettings.Enabled) return;
+        Update(s => s with { Strategy = snapshot });
+        var text = laps is > 0 ? $"Race start, {LapsText(laps.Value)}." : "Race start, race length not set.";
+        EnqueueStrategy(text, "race-start", TimeSpan.FromSeconds(20));
+    }
+
+    private static string LapsText(int n) => n == 1 ? "1 lap" : $"{n} laps";
 
     /// <summary>Where debrief text files are written; null = don't write files.</summary>
     public string? DebriefFolder { get; set; }
@@ -170,6 +210,7 @@ public sealed class EngineerSession
     {
         _lastFrameAt = _clock();
         _idleDebriefFired = false;
+        _lastSpeedKmh = f.SpeedKmh;
         FrameReceived?.Invoke(f);
         var previousCombo = _currentCombo;
         if (_currentCombo != f.Combo)

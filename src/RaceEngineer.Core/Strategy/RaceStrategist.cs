@@ -6,7 +6,7 @@ using RaceEngineer.Core.Laps;
 namespace RaceEngineer.Core.Strategy;
 
 public sealed record StrategySnapshot(int? Position, float? FuelLaps, string? WorstTyre, float? TyreLapsToLimit,
-    float? PaceSlope, int? BoxLap);
+    float? PaceSlope, int? BoxLap, int? RaceLap = null, int? RaceLaps = null);
 
 public sealed record LapCalls(IReadOnlyList<string> Warnings, string? StrategyCall);
 
@@ -45,12 +45,14 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     private int? _boxLap;
     private bool _boxThisLapSaid;
     private int? _raceLaps;
-    private bool _raceLapsUsed;
+    private int? _raceLapsCompleted;
+    private bool _skipNextRaceLap;
+    private int _lapsCompleted;
     private const int BoxMovedEarlierLaps = 2;
 
     /// <summary>
-    /// Race length in laps. Cleared on a combo change only if a lap was completed with it set (it was used);
-    /// setting it in the lobby and then starting a race in another car keeps it. Clearing it drops the box call state.
+    /// Race length in laps. Only the setter changes it (a combo change or race-clock reset keeps it);
+    /// clearing it drops the box call state.
     /// </summary>
     public int? RaceLaps
     {
@@ -63,10 +65,26 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
                 _boxLap = _pitBoxLap = null;
                 _pitGood = null;
                 _boxThisLapSaid = false;
-                _raceLapsUsed = false;
             }
         }
     }
+
+    /// <summary>Laps completed since <see cref="MarkRaceStart"/>; null when no mark was made.</summary>
+    public int? RaceLapsCompleted => _raceLapsCompleted;
+
+    /// <summary>
+    /// The driver marks the race start: ends the session (its debrief input under the same rule as a session end,
+    /// else null) and starts counting race laps. On the grid the lap in progress is race lap 1; while moving it is
+    /// not counted and counting starts at the next line crossing.
+    /// </summary>
+    public JsonObject? MarkRaceStart(bool moving)
+    {
+        var debrief = ResetSession();
+        _raceLapsCompleted = 0;
+        _skipNextRaceLap = moving;
+        return debrief;
+    }
+
     public float? FuelLapsRemaining => _monitor.FuelLapsRemaining;
     /// <summary>Clean laps added since the last <see cref="MarkDebriefed"/> or session reset.</summary>
     public int CleanLapsSinceDebrief => _cleanSinceDebrief;
@@ -87,8 +105,6 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (comboChanged || clockReset)
         {
             debrief = ResetSession();
-            // Race length clears when the combo changes after it was used for a lap, not on a clock reset.
-            if (comboChanged && _raceLapsUsed) RaceLaps = null;
             _raceTime = null;
         }
         _combo = f.Combo;
@@ -109,7 +125,12 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         var positionLine = _position.OnLapCompleted(lap, report);
         var wetLine = _wet.OnLapCompleted(lap.Trace.LapNumber);
         if (stintLap.Clean) _cleanSinceDebrief++;
-        if (RaceLaps is > 0) _raceLapsUsed = true;
+        _lapsCompleted = lap.Trace.LapNumber + 1;
+        if (_raceLapsCompleted is { } counted)
+        {
+            if (_skipNextRaceLap) _skipNextRaceLap = false;
+            else _raceLapsCompleted = counted + 1;
+        }
         if (_stint.Stint != _stintId) NewStint();
         if (!s.Enabled) return new LapCalls(warnings, null);
 
@@ -131,10 +152,10 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         var (projection, pace) = Read();
         var parts = new List<string>();
         if (_position.Position is { } p) parts.Add($"P{p}");
-        if (FuelLapsRemaining is { } fuel) parts.Add($"fuel for {(int)MathF.Floor(fuel)} laps");
+        if (FuelLapsRemaining is { } fuel) parts.Add($"fuel for {Laps((int)MathF.Floor(fuel))}");
         if (projection.WorstTyre is { } t && projection.TyreLapsToLimit is { } left
             && _stint.CurrentStint.LastOrDefault(l => l.WearAtEnd is not null)?.WearAtEnd is { } wear)
-            parts.Add($"{TyreNames[t].ToLowerInvariant()} at {MathF.Round(Wear(wear, t) * 100)} percent, about {(int)MathF.Round(left)} laps left in them");
+            parts.Add($"{TyreNames[t].ToLowerInvariant()} at {MathF.Round(Wear(wear, t) * 100)} percent, about {Laps((int)MathF.Round(left))} left in them");
         if (pace.Slope is { } slope)
             parts.Add(MathF.Abs(slope) < SteadySlope ? "pace steady"
                 : slope > 0 ? $"pace down {SpeechText.Gap(slope)} a lap" : $"pace up {SpeechText.Gap(slope)} a lap");
@@ -146,8 +167,15 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     {
         if (!s.Enabled) return null;
         var (projection, pace) = Read();
+        int? raceLap = null;
+        if (RaceLaps is > 0 || _raceLapsCompleted is not null)
+        {
+            raceLap = (_raceLapsCompleted ?? _lapsCompleted) + 1;
+            if (RaceLaps is > 0 and var total) raceLap = Math.Min(raceLap.Value, total);
+        }
         return new StrategySnapshot(_position.Position, FuelLapsRemaining,
-            projection.WorstTyre is { } t ? TyreNames[t] : null, projection.TyreLapsToLimit, pace.Slope, _boxLap);
+            projection.WorstTyre is { } t ? TyreNames[t] : null, projection.TyreLapsToLimit, pace.Slope, _boxLap,
+            raceLap, RaceLaps is > 0 ? RaceLaps : null);
     }
 
     public void MarkDebriefed() => _cleanSinceDebrief = 0;
@@ -236,20 +264,21 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
 
         if (RaceLaps is > 0 and var raceLaps)
         {
-            var call = Projections.PitWindow(projection, lap.Trace.LapNumber + 1, raceLaps);
+            var done = _raceLapsCompleted ?? lap.Trace.LapNumber + 1;
+            var call = Projections.PitWindow(projection, done, raceLaps);
             _boxLap = call?.BoxLap;
-            if (call is not null && PitCallChanged(call, lap.Trace.LapNumber + 1))
-                list.Add(new Candidate("pit", 0, PitText(call, lap.Trace.LapNumber + 1), () =>
+            if (call is not null && PitCallChanged(call, done))
+                list.Add(new Candidate("pit", 0, PitText(call, done), () =>
                 {
                     _pitGood = call.GoodToEnd;
                     _pitBoxLap = call.BoxLap;
-                    if (!call.GoodToEnd && call.BoxLap!.Value - (lap.Trace.LapNumber + 1) <= 0) _boxThisLapSaid = true;
+                    if (!call.GoodToEnd && call.BoxLap!.Value - done <= 0) _boxThisLapSaid = true;
                 }));
         }
         else
         {
             if (projection.FuelLaps is { } fuel && fuel < s.ProjectionWarnLaps && fuel >= s.FuelLapsWarning && !_fuelProjectionSaid)
-                list.Add(new Candidate("fuel", 0, $"Fuel for {(int)MathF.Floor(fuel)} laps.", () => _fuelProjectionSaid = true));
+                list.Add(new Candidate("fuel", 0, $"Fuel for {Laps((int)MathF.Floor(fuel))}.", () => _fuelProjectionSaid = true));
             if (projection is { WorstTyre: { } t, TyreLapsToLimit: { } laps } && laps <= s.ProjectionWarnLaps && !_tyreProjectionSaid)
             {
                 var n = (int)MathF.Round(laps);
@@ -309,6 +338,8 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
             .TakeLast(ConsistencyLaps).Select(l => l.LapTime).ToList();
         return times.Count == 0 ? 0f : times.Max() - times.Min();
     }
+
+    private static string Laps(int n) => n == 1 ? "1 lap" : $"{n} laps";
 
     private static float Wear(TireQuad w, int tyre) => tyre switch { 0 => w.FL, 1 => w.FR, 2 => w.RL, _ => w.RR };
 

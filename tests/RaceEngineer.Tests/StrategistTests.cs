@@ -845,16 +845,65 @@ public class RaceStrategistTests
     }
 
     [Fact]
-    public void Race_laps_set_in_lobby_survive_first_combo_change()
+    public void Race_laps_survive_combo_change()
     {
-        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
-        r.OnFrame(StrategyTestData.Frame(0, track: 1), null);   // lobby / menu frames, no lap run
-        r.OnFrame(StrategyTestData.Frame(16, track: 2), null);  // the race starts in another car/track
-        Assert.Equal(20, r.RaceLaps);
-        // Once a lap has been completed under it, the next combo change does clear it.
-        Run(r, 0, track: 2);
-        r.OnFrame(StrategyTestData.Frame(500_000, track: 3), null);
-        Assert.Null(r.RaceLaps);
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 15 };
+        Run(r, 0);
+        r.OnFrame(StrategyTestData.Frame(500_000, track: 2), null);
+        Assert.Equal(15, r.RaceLaps);
+    }
+
+    [Fact]
+    public void Race_start_on_grid_counts_lap_in_progress()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        Assert.Null(r.RaceLapsCompleted);
+        r.MarkRaceStart(moving: false);
+        Assert.Equal(0, r.RaceLapsCompleted);
+        r.OnLapCompleted(StrategyTestData.Lap(0, kind: LapKind.StandingStart), null);
+        Assert.Equal(1, r.RaceLapsCompleted);
+    }
+
+    [Fact]
+    public void Race_start_while_moving_counts_from_next_line()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        r.MarkRaceStart(moving: true);
+        Run(r, 5);
+        Assert.Equal(0, r.RaceLapsCompleted);
+        Run(r, 6);
+        Assert.Equal(1, r.RaceLapsCompleted);
+    }
+
+    [Fact]
+    public void Pit_window_counts_from_race_start()
+    {
+        var plain = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        var marked = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        marked.MarkRaceStart(moving: false);
+        // The game lap number is offset by 3: only laps since the mark count, so the call is the same.
+        Assert.Equal("Box in 10 laps, fuel won't make the end.", RunFuel(plain, 0, 0.60f).StrategyCall);
+        Assert.Equal("Box in 10 laps, fuel won't make the end.", RunFuel(marked, 3, 0.60f).StrategyCall);
+    }
+
+    [Fact]
+    public void Radio_check_says_one_lap()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        r.OnFrame(StrategyTestData.Frame(0, fuel: 0.15f), null);
+        r.OnLapCompleted(StrategyTestData.Lap(0, 90f, fuelStart: 0.25f, fuelEnd: 0.15f), null);
+        var text = r.RadioCheck();
+        Assert.Equal("Fuel for 1 lap.", text);
+    }
+
+    [Fact]
+    public void Snapshot_has_race_lap()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 15 };
+        for (var n = 0; n < 3; n++) Run(r, n);
+        var snap = r.Snapshot()!;
+        Assert.Equal(4, snap.RaceLap);
+        Assert.Equal(15, snap.RaceLaps);
     }
 
     [Fact]
@@ -945,7 +994,7 @@ public class RaceStrategistTests
         for (var n = 0; n < 4; n++) Run(r, n);
         var input = r.OnFrame(StrategyTestData.Frame(500_000, track: 2), null);
         Assert.Equal(4, input!["laps"]!.GetValue<int>());
-        Assert.Null(r.RaceLaps);
+        Assert.Equal(20, r.RaceLaps);
         Assert.Equal(0, r.BuildDebriefInput()["laps"]!.GetValue<int>());
     }
 

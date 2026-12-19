@@ -24,4 +24,5 @@ public sealed record StrategySettings
     public int DebriefMaxChars { get; init; } = 400;
     public int DebriefTimeoutSeconds { get; init; } = 15;
     public string RadioCheckHotkey { get; init; } = "Ctrl+Shift+F11";
+    public string RaceStartHotkey { get; init; } = "Ctrl+Shift+F12";
 }
