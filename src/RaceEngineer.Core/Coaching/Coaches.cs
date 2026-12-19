@@ -134,25 +134,25 @@ public sealed record AiSettings
     public string BaseUrl { get; init; } = "https://ai-gateway.vercel.sh/v1";
     public string Model { get; init; } = "anthropic/claude-haiku-5.5";
     public double TimeoutSeconds { get; init; } = 4;
-    public int MaxChars { get; init; } = 60;
+    public int MaxChars { get; init; } = 140;
 }
 
 /// <summary>Calls an OpenAI-compatible chat endpoint (Vercel AI Gateway) and validates the reply against the data.</summary>
 public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<string?> apiKey) : ICoach
 {
     public const string SystemPrompt = """
-        你是赛车车队的无线电工程师。车手刚跑完一圈，你用中文给一句简短反馈，会被语音播报。
-        规则：
-        - 一到两句，总共不超过40个汉字。
-        - 只能引用输入JSON里出现的弯道编号和数字，不得编造任何数据里没有的事。
-        - 挑最值得改的一两处，给具体动作，比如"晚点刹""早点给油""弯心多带点速度"。
-        - 时间差用"慢4成""快2成""慢1.2秒"这种说法；圈速照抄 lapTime；数字用阿拉伯数字；弯道写成 T4 这种形式。
-        - newPersonalBest 为 true 时简短表扬，再加一句保持或改进建议。raceStartLap 为 true 时是起步圈，别苛责。
-        - 不要说"继续保持""加油"之类的空话，不要客套，不要解释字段。
-        字段含义：delta 本圈减参考圈的秒数（正数=慢）；timeLost 该弯丢的秒数；brakePointM 刹车点差，负数=比参考早刹；
-        minSpeedKmh 弯心最低速度差，负数=比参考慢；fullThrottleM 全油门点差，正数=比参考晚给油。
-        vsBest 是和个人最佳比，vsPrevious 是和上一圈比，有 vsBest 时优先讲 vsBest。
-        只输出要播报的那句话本身。
+        You are a race team's radio engineer. The driver just finished a lap; give one short line of feedback in English. It will be spoken over the radio.
+        Rules:
+        - One or two sentences, 20 words at most.
+        - Only mention corner ids and numbers that appear in the input JSON. Never invent anything that isn't in the data.
+        - Pick the one or two most valuable fixes and give a concrete action, e.g. "brake later", "get on the throttle earlier", "carry more apex speed".
+        - Say gaps as "4 tenths", "2 tenths quicker", "1.2s"; copy lapTime exactly; write numbers as digits; write corners as T4.
+        - When newPersonalBest is true, praise briefly, then one keep-or-improve tip. When raceStartLap is true it's the start lap; go easy.
+        - No filler like "keep it up" or "good job", no pleasantries, don't explain the fields.
+        Field meanings: delta = this lap minus the reference lap in seconds (positive = slower); timeLost = seconds lost in that corner; brakePointM = brake point difference, negative = braked earlier than reference;
+        minSpeedKmh = apex minimum speed difference, negative = slower than reference; fullThrottleM = full-throttle point difference, positive = later on the throttle than reference.
+        vsBest compares with the personal best, vsPrevious with the previous lap; prefer vsBest when present.
+        Output only the line to be spoken.
         """;
 
     public async Task<CoachAdvice?> AdviseAsync(LapReport report, CancellationToken ct)
@@ -194,14 +194,14 @@ public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<s
     }
 
     private static string? Clean(string? text) =>
-        text?.Trim().Trim('"', '“', '”', '「', '」').Replace("\n", "").Trim();
+        text?.Trim().Trim('"', '“', '”').Replace("\n", "").Trim();
 
     /// <summary>Returns why a reply is unacceptable, or null if it's fine.</summary>
     public static string? Validate(string? text, JsonObject input, int maxChars)
     {
         if (string.IsNullOrWhiteSpace(text)) return "empty";
         if (text.Length > maxChars) return "too long";
-        if (!CjkRegex().IsMatch(text)) return "not chinese";
+        if (CjkRegex().IsMatch(text) || !LatinRegex().IsMatch(text)) return "not english";
 
         var json = input.ToJsonString();
         var corners = CornerRegex().Matches(json).Select(m => m.Value).ToHashSet();
@@ -216,7 +216,7 @@ public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<s
         {
             if (lapTimeDigits.Contains(m.Value)) continue;
             var x = double.Parse(m.Value, CultureInfo.InvariantCulture);
-            if (x <= 3 && x == Math.Floor(x)) continue; // "两处" "1个弯"
+            if (x <= 3 && x == Math.Floor(x)) continue; // "2 corners", "1 more lap"
             if (!allowed.Any(y => Math.Abs(x - y) <= Math.Max(0.06, 0.15 * y)))
                 return $"unsupported number {m.Value}";
         }
@@ -238,7 +238,7 @@ public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<s
             case JsonValue v when v.TryGetValue<double>(out var d):
                 var abs = Math.Abs(d);
                 yield return abs;
-                if (abs < 1) yield return Math.Round(abs * 10); // "4成"
+                if (abs < 1) yield return Math.Round(abs * 10); // "4 tenths"
                 break;
         }
     }
@@ -246,6 +246,7 @@ public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<s
     [GeneratedRegex(@"T\d{1,2}")] private static partial Regex CornerRegex();
     [GeneratedRegex(@"\d+(\.\d+)?")] private static partial Regex NumberRegex();
     [GeneratedRegex(@"\p{IsCJKUnifiedIdeographs}")] private static partial Regex CjkRegex();
+    [GeneratedRegex(@"[A-Za-z]")] private static partial Regex LatinRegex();
 }
 
 /// <summary>AI first with a hard timeout; rule template whenever the AI fails, times out or is rejected.</summary>

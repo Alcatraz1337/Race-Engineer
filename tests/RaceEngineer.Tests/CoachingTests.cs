@@ -115,19 +115,22 @@ public class CoachTests
         new CornerComparison(7, 0.12f, 1f, -5f, 12f, 90, 95))));
 
     [Theory]
-    [InlineData("1:48.3，慢4成。T4晚点刹，刹车早了14米。")]
-    [InlineData("T7弯心慢了5公里，多带点速度。")]
-    [InlineData("T4早刹十几米，晚点刹车。")]
+    [InlineData("1:48.3, 4 tenths off. T4: braked 14m early, brake later.")]
+    [InlineData("T7: 5 km/h slow at the apex, carry more speed.")]
+    [InlineData("Two corners to fix. Brake later into T4.")]
     public void Validator_accepts_grounded_replies(string reply) =>
-        Assert.Null(AiCoach.Validate(reply, Input(), 60));
+        Assert.Null(AiCoach.Validate(reply, Input(), 140));
 
     [Theory]
-    [InlineData("T5刹车晚了，下圈早点刹。", "unknown corner T5")]
-    [InlineData("T4刹车早了40米。", "unsupported number 40")]
+    [InlineData("T5: braked late, brake earlier.", "unknown corner T5")]
+    [InlineData("T4: braked 40m early.", "unsupported number 40")]
     [InlineData("", "empty")]
-    [InlineData("Brake later into turn 4.", "not chinese")]
+    [InlineData("T4刹车早了14米。", "not english")]
     public void Validator_rejects_made_up_facts(string reply, string reason) =>
-        Assert.Equal(reason, AiCoach.Validate(reply, Input(), 60));
+        Assert.Equal(reason, AiCoach.Validate(reply, Input(), 140));
+
+    [Fact]
+    public void Ai_reply_limit_fits_english() => Assert.Equal(140, new AiSettings().MaxChars);
 
     [Fact]
     public async Task Ai_coach_parses_openai_reply_and_sends_key()
@@ -136,11 +139,11 @@ public class CoachTests
         var http = new HttpClient(new StubHandler(req =>
         {
             auth = req.Headers.Authorization?.ToString();
-            return Json("""{"choices":[{"message":{"content":"T4刹车早了14米，晚点刹。"}}]}""");
+            return Json("""{"choices":[{"message":{"content":"T4: braked 14m early, brake later."}}]}""");
         }));
         var coach = new AiCoach(http, new AiSettings(), () => "k123");
         var advice = await coach.AdviseAsync(Report(108.31f, Cmp(0.41f, new CornerComparison(4, 0.3f, -14f, -1f, 2f, 80, 81))), default);
-        Assert.Equal("T4刹车早了14米，晚点刹。", advice!.Text);
+        Assert.Equal("T4: braked 14m early, brake later.", advice!.Text);
         Assert.Equal("ai", advice.Source);
         Assert.Equal("Bearer k123", auth);
     }
@@ -151,7 +154,7 @@ public class CoachTests
         var report = Report(108.31f, Cmp(0.41f, new CornerComparison(4, 0.3f, -14f, -1f, 2f, 80, 81)));
         var slow = new AiCoach(new HttpClient(new StubHandler(_ => { Thread.Sleep(3000); return Json("{}"); })), new AiSettings(), () => "k");
         var broken = new AiCoach(new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.BadGateway))), new AiSettings(), () => "k");
-        var liar = new AiCoach(new HttpClient(new StubHandler(_ => Json("""{"choices":[{"message":{"content":"T9刹车晚了。"}}]}"""))), new AiSettings(), () => "k");
+        var liar = new AiCoach(new HttpClient(new StubHandler(_ => Json("""{"choices":[{"message":{"content":"T9: braked late."}}]}"""))), new AiSettings(), () => "k");
         var noKey = new AiCoach(new HttpClient(new StubHandler(_ => throw new InvalidOperationException())), new AiSettings(), () => null);
 
         foreach (var ai in new[] { slow, broken, liar, noKey })
