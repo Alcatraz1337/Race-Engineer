@@ -101,6 +101,8 @@ public sealed class StintTracker
                 a.SlipFrames > 0 ? (float)(a.Rear / a.SlipFrames) : 0f,
                 a.Kerb, a.Frames);
         });
+        // A rewind restores fuel and wear, which would look like a pit stop; so would a teleport.
+        if (lap.Problems.Contains("rewind") || lap.Problems.Contains("teleport")) _pitThisLap = false;
         var stintLap = new StintLap(
             lap.Trace.LapNumber, lap.Trace.LapTime, lap.Kind,
             lap.IsClean && lap.Kind != LapKind.Partial,

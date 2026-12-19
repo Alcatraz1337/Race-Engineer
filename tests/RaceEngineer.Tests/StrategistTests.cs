@@ -49,6 +49,108 @@ internal static class StrategyTestData
     }
 }
 
+internal static class PaceData
+{
+    public static StintLap L(int n, float time, int stint = 1, bool clean = true, LapKind kind = LapKind.Flying,
+        bool pit = false, float? front = null, float? rear = null, float? tempC = null, float? wear = null) =>
+        new(n, time, kind, clean, stint, pit, null,
+            wear is { } w ? new TireQuad(w, w, w, w) : null,
+            tempC is { } t ? new TireQuad(t, t, t, t) : null,
+            front, rear, null, null, null,
+            new Dictionary<int, CornerFrameStats>(), []);
+}
+
+public class PaceTrendTests
+{
+    private static readonly StrategySettings S = new();
+
+    [Fact] public void Slope_of_rising_lap_times() => Assert.Equal(0.3f, PaceTrend.Slope([100f, 100.3f, 100.6f, 100.9f])!.Value, 3);
+    [Fact] public void Slope_needs_two_laps() => Assert.Null(PaceTrend.Slope([100f]));
+
+    [Fact]
+    public void Fade_detected_with_cause_sliding_rear()
+    {
+        var stint = Enumerable.Range(0, 5)
+            .Select(i => PaceData.L(i + 1, 100f + 0.3f * i, front: 1.0f, rear: 1.0f + 0.075f * i)).ToList();
+        var r = PaceTrend.Analyze(stint, S, 105f);
+        Assert.True(r.Fading);
+        Assert.Equal(1, r.FadeSinceLap);
+        Assert.Equal(FadeCause.Sliding, r.Cause);
+        Assert.True(r.RearAxle);
+    }
+
+    [Fact]
+    public void Small_slope_is_not_fade()
+    {
+        var stint = Enumerable.Range(0, 5).Select(i => PaceData.L(i + 1, 100f + 0.1f * i)).ToList();
+        Assert.False(PaceTrend.Analyze(stint, S, 105f).Fading);
+    }
+
+    [Fact]
+    public void Needs_min_laps()
+    {
+        var stint = Enumerable.Range(0, 3).Select(i => PaceData.L(i + 1, 100f + 0.5f * i)).ToList();
+        Assert.False(PaceTrend.Analyze(stint, S, 105f).Fading);
+    }
+
+    [Fact]
+    public void Consistent_when_four_laps_within_window()
+    {
+        var stint = new[] { 100.0f, 100.2f, 100.1f, 100.15f }.Select((t, i) => PaceData.L(i + 1, t)).ToList();
+        Assert.True(PaceTrend.Analyze(stint, S, 105f).Consistent);
+    }
+
+    [Fact]
+    public void Unclean_laps_are_ignored_by_trend()
+    {
+        var stint = new List<StintLap>
+        {
+            PaceData.L(1, 100f), PaceData.L(2, 100f), PaceData.L(3, 110f, clean: false),
+            PaceData.L(4, 100f), PaceData.L(5, 100f),
+        };
+        var r = PaceTrend.Analyze(stint, S, 105f);
+        Assert.False(r.Fading);
+        Assert.True(r.Consistent);
+    }
+
+    [Fact]
+    public void Overheating_beats_sliding()
+    {
+        var stint = Enumerable.Range(0, 5)
+            .Select(i => PaceData.L(i + 1, 100f + 0.3f * i, front: 1.0f, rear: 1.0f + 0.075f * i,
+                tempC: 80f)).ToList();
+        var last = stint[^1];
+        stint[^1] = last with { MaxTyreTempC = new TireQuad(90, 90, 112, 90) };
+        var r = PaceTrend.Analyze(stint, S, 105f);
+        Assert.Equal(FadeCause.Overheating, r.Cause);
+        Assert.True(r.RearAxle);
+    }
+
+    [Fact]
+    public void Out_lap_and_pit_lap_are_excluded()
+    {
+        var stint = new List<StintLap>
+        {
+            PaceData.L(1, 100f, stint: 1), PaceData.L(2, 130f, stint: 1, pit: true),
+            PaceData.L(3, 110f, stint: 2), // out-lap
+            PaceData.L(4, 100f, stint: 2), PaceData.L(5, 100f, stint: 2),
+        };
+        var r = PaceTrend.Analyze(stint, S, 105f);
+        Assert.False(r.Fading);
+        Assert.Equal(0f, PaceTrend.Slope([100f, 100f])!.Value, 3);
+    }
+
+    [Fact]
+    public void Wear_rise_is_the_cause_when_nothing_else()
+    {
+        var stint = Enumerable.Range(0, 5)
+            .Select(i => PaceData.L(i + 1, 100f + 0.3f * i, wear: 0.2f + 0.05f * i)).ToList();
+        var r = PaceTrend.Analyze(stint, S, 105f);
+        Assert.True(r.Fading);
+        Assert.Equal(FadeCause.Wear, r.Cause);
+    }
+}
+
 public class StintTrackerTests
 {
     [Fact]
@@ -137,5 +239,22 @@ public class StintTrackerTests
         t.OnFrame(StrategyTestData.Frame(0), null);
         Assert.False(t.Complete(StrategyTestData.Lap(1, problems: ["rewind"]), null).Clean);
         Assert.False(t.Complete(StrategyTestData.Lap(2, kind: LapKind.Partial), null).Clean);
+    }
+
+    [Fact]
+    public void Rewind_does_not_fake_pit_stop()
+    {
+        var t = new StintTracker();
+        t.OnFrame(StrategyTestData.Frame(0, fuel: 0.4f, wear: 0.5f), null);
+        t.OnFrame(StrategyTestData.Frame(16, fuel: 0.9f, wear: 0.1f), null); // rewind restored fuel and wear
+        var l = t.Complete(StrategyTestData.Lap(1, problems: ["rewind"]), null);
+        Assert.False(l.PitLap);
+        Assert.Empty(t.PitStopLaps);
+        Assert.Equal(1, t.Stint);
+
+        t.OnFrame(StrategyTestData.Frame(32, fuel: 0.4f), null);
+        t.OnFrame(StrategyTestData.Frame(48, fuel: 0.9f), null);
+        Assert.False(t.Complete(StrategyTestData.Lap(2, problems: ["teleport"]), null).PitLap);
+        Assert.Equal(1, t.Stint);
     }
 }
