@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using RaceEngineer.Core.Analysis;
 using RaceEngineer.Core.Coaching;
 using RaceEngineer.Core.Laps;
@@ -31,6 +32,11 @@ public sealed record OverlayState
     public int CornerCount { get; init; }
     /// <summary>Seconds lost (+) or gained (−) per corner number on the last analysed lap.</summary>
     public IReadOnlyDictionary<int, float> CornerDeltas { get; init; } = new Dictionary<int, float>();
+    /// <summary>Strategist read-out (position, fuel, tyres, pace, box lap); null when strategy is off or nothing is known.</summary>
+    public StrategySnapshot? Strategy { get; init; }
+    /// <summary>Latest session debrief; cleared when the next lap completes.</summary>
+    public string? Debrief { get; init; }
+    public string? DebriefSource { get; init; }
 }
 
 /// <summary>
@@ -43,7 +49,12 @@ public sealed class EngineerSession
     private readonly LapCoordinator _coordinator;
     private readonly LapRecorder _laps;
     private readonly ICoach _coach;
-    private readonly StrategyMonitor _strategy;
+    private readonly RaceStrategist _strategist;
+    private readonly StrategySettings _strategySettings;
+    private readonly IDebriefer _debriefer;
+    private readonly Func<DateTime> _clock;
+    private readonly Lock _strategyLock = new();
+    private bool _idleDebriefFired;
     private readonly Lock _stateLock = new();
     private OverlayState _state = new();
     private TrackLocator? _locator;
@@ -63,16 +74,22 @@ public sealed class EngineerSession
     public event Action<LapReport>? LapAnalyzed;
     public event Action<CompletedLap>? LapCompleted;
     public event Action<CoachAdvice, LapReport>? AdviceReady;
+    /// <summary>Every strategy call and radio check enqueued for speech.</summary>
+    public event Action<Utterance>? StrategyCalled;
+    public event Action<Debrief>? DebriefReady;
 
     public EngineerSession(IDataSource source, IReferenceStore store, ICoach coach, ISpeaker speaker, EngineerConfig config,
-        Func<DateTime>? clock = null)
+        Func<DateTime>? clock = null, IDebriefer? debriefer = null)
     {
+        _clock = clock ?? (() => DateTime.UtcNow);
         _source = source;
         _analysis = config.Analysis;
         _coordinator = new LapCoordinator(store, config.Analysis);
         _laps = new LapRecorder(_coordinator.TrackLength);
         _coach = coach;
-        _strategy = new StrategyMonitor(config.Strategy);
+        _strategySettings = config.Strategy;
+        _strategist = new RaceStrategist(config.Strategy, (float)config.Hud.TyreHot);
+        _debriefer = debriefer ?? new RuleDebriefer(config.Strategy);
         Scheduler = new AnnouncementScheduler(speaker, config.Scheduler, clock) { Enabled = config.Speech.Enabled };
         Scheduler.Log += Log.Warn;
         Scheduler.Spoken += u => Log.Info($"Speaking [{u.Kind}]: {u.Text}");
@@ -83,6 +100,19 @@ public sealed class EngineerSession
 
     /// <summary>Wait for coaching tasks in flight (used by offline replay).</summary>
     public List<Task> PendingCoaching { get; } = [];
+
+    /// <summary>Automatic debriefs in flight (session end, idle); awaited by tests and the CLI.</summary>
+    public List<Task> PendingDebriefs { get; } = [];
+
+    /// <summary>Race length in laps, for pit-window calls; cleared when the combo changes.</summary>
+    public int? RaceLaps
+    {
+        get { lock (_strategyLock) return _strategist.RaceLaps; }
+        set { lock (_strategyLock) _strategist.RaceLaps = value; }
+    }
+
+    /// <summary>Where debrief text files are written; null = don't write files.</summary>
+    public string? DebriefFolder { get; set; }
 
     public bool DeleteCurrentPersonalBest()
     {
@@ -117,16 +147,30 @@ public sealed class EngineerSession
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
         while (await timer.WaitForNextTickAsync(ct))
         {
-            Scheduler.Tick();
-            if (State.Receiving && (DateTime.UtcNow - _lastFrameAt).TotalSeconds > 2)
-                Update(s => s with { Receiving = false, Status = "No telemetry (menu/paused, or Data Out is off)" });
+            Tick();
+        }
+    }
+
+    /// <summary>One step of the 250 ms loop: speech scheduler, receiving check, and the idle debrief.</summary>
+    public void Tick()
+    {
+        Scheduler.Tick();
+        var idle = (_clock() - _lastFrameAt).TotalSeconds;
+        if (State.Receiving && idle > 2)
+            Update(s => s with { Receiving = false, Status = "No telemetry (menu/paused, or Data Out is off)" });
+        if (!_idleDebriefFired && _lastFrameAt != DateTime.MinValue && idle >= _strategySettings.DebriefAfterSeconds)
+        {
+            _idleDebriefFired = true;
+            Track(Task.Run(() => RequestDebriefAsync(automatic: true)));
         }
     }
 
     public void OnFrame(TelemetryFrame f)
     {
-        _lastFrameAt = DateTime.UtcNow;
+        _lastFrameAt = _clock();
+        _idleDebriefFired = false;
         FrameReceived?.Invoke(f);
+        var previousCombo = _currentCombo;
         if (_currentCombo != f.Combo)
         {
             _currentCombo = f.Combo;
@@ -139,21 +183,21 @@ public sealed class EngineerSession
             });
         }
 
-        _strategy.OnFrame(f);
-        if (_laps.Add(f) is { } lap)
-            OnLap(lap);
-
-        if (_locatorDirty || _locatorCombo != f.Combo)
+        // The strategist needs the corner, so locate the car before feeding it.
+        var where = Locate(f);
+        JsonObject? sessionEnded;
+        lock (_strategyLock) sessionEnded = _strategist.OnFrame(f, where?.Corner);
+        if (sessionEnded is not null)
         {
-            _locatorDirty = false;
-            _locatorCombo = f.Combo;
-            var reference = _coordinator.LiveReference(f.Combo);
-            var map = _coordinator.CornerMap(f.Combo);
-            _locator = reference is null ? null : new TrackLocator(reference, map, _analysis);
-            var count = map?.Corners.Count ?? 0;
-            Update(s => s with { CornerCount = count });
+            var combo = previousCombo ?? f.Combo;
+            Track(Task.Run(() => PublishDebriefAsync(sessionEnded, combo)));
         }
-        var where = _locator?.Locate(f.Position, f.LapNumber);
+
+        if (_laps.Add(f) is { } lap)
+        {
+            OnLap(lap);
+            if (_locatorDirty) where = Locate(f); // the lap may have produced a new reference
+        }
         Scheduler.OnFrame(f, where?.ToNextEntry);
 
         var corner = where?.Corner;
@@ -167,23 +211,37 @@ public sealed class EngineerSession
         if (f.TimestampMs - _lastUiUpdateMs >= 250 || f.TimestampMs < _lastUiUpdateMs)
         {
             _lastUiUpdateMs = f.TimestampMs;
+            float? fuelLaps;
+            lock (_strategyLock) fuelLaps = _strategist.FuelLapsRemaining;
             Update(s => s with
             {
                 Receiving = true,
                 Status = s.Receiving ? s.Status : "Receiving",
                 LapNumber = f.LapNumber,
-                FuelLaps = _strategy.FuelLapsRemaining,
+                FuelLaps = fuelLaps,
             });
         }
+    }
+
+    private TrackLocation? Locate(TelemetryFrame f)
+    {
+        if (_locatorDirty || _locatorCombo != f.Combo)
+        {
+            _locatorDirty = false;
+            _locatorCombo = f.Combo;
+            var reference = _coordinator.LiveReference(f.Combo);
+            var map = _coordinator.CornerMap(f.Combo);
+            _locator = reference is null ? null : new TrackLocator(reference, map, _analysis);
+            var count = map?.Corners.Count ?? 0;
+            Update(s => s with { CornerCount = count });
+        }
+        return _locator?.Locate(f.Position, f.LapNumber);
     }
 
     private void OnLap(CompletedLap lap)
     {
         LapCompleted?.Invoke(lap);
         Log.Info($"Lap {lap.Trace.LapNumber} {lap.Trace.LapTime:F3}s {lap.Kind} len {lap.Trace.Length:F0}m problems [{string.Join(",", lap.Problems)}]");
-
-        foreach (var w in _strategy.OnLapCompleted(lap))
-            Scheduler.Enqueue(new Utterance(w, SpeechPriority.Warning, "strategy:" + w, DateTime.UtcNow, TimeSpan.FromMinutes(3)));
 
         LapReport? report;
         try
@@ -193,8 +251,10 @@ public sealed class EngineerSession
         catch (Exception ex)
         {
             Log.Error("Lap analysis failed", ex);
+            StrategyLap(lap, null);
             return;
         }
+        StrategyLap(lap, report);
 
         if (report is null)
         {
@@ -238,6 +298,106 @@ public sealed class EngineerSession
             }
         });
         lock (PendingCoaching) PendingCoaching.Add(task);
+    }
+
+    private void StrategyLap(CompletedLap lap, LapReport? report)
+    {
+        LapCalls calls;
+        StrategySnapshot? snapshot;
+        try
+        {
+            lock (_strategyLock)
+            {
+                calls = _strategist.OnLapCompleted(lap, report);
+                snapshot = _strategist.Snapshot();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Strategy failed", ex);
+            return;
+        }
+
+        foreach (var w in calls.Warnings)
+            Scheduler.Enqueue(new Utterance(w, SpeechPriority.Warning, "strategy:" + w, _clock(), TimeSpan.FromMinutes(3)));
+        if (calls.StrategyCall is { } call)
+            EnqueueStrategy(call, "strategy", TimeSpan.FromMinutes(3));
+        Update(s => s with { Strategy = snapshot, Debrief = null, DebriefSource = null });
+    }
+
+    private void EnqueueStrategy(string text, string kind, TimeSpan maxAge)
+    {
+        var u = new Utterance(text, SpeechPriority.Strategy, kind, _clock(), maxAge);
+        Scheduler.Enqueue(u);
+        StrategyCalled?.Invoke(u);
+    }
+
+    /// <summary>Speak a short status line (position, fuel, tyres, pace) on demand.</summary>
+    public void RadioCheck()
+    {
+        string? text;
+        lock (_strategyLock) text = _strategist.RadioCheck();
+        if (text is not null) EnqueueStrategy(text, "radio-check", TimeSpan.FromSeconds(20));
+    }
+
+    /// <summary>
+    /// Write a debrief of the session so far. Null when there is nothing to debrief: too few clean laps since the last
+    /// debrief, or an automatic request with strategy turned off.
+    /// </summary>
+    public async Task<Debrief?> RequestDebriefAsync(bool automatic)
+    {
+        if (automatic && !_strategySettings.Enabled) return null;
+        JsonObject input;
+        lock (_strategyLock)
+        {
+            if (_strategist.CleanLapsSinceDebrief < _strategySettings.DebriefMinLaps) return null;
+            input = _strategist.BuildDebriefInput();
+        }
+        var debrief = await PublishDebriefAsync(input, _currentCombo);
+        if (debrief is not null)
+            lock (_strategyLock) _strategist.MarkDebriefed();
+        return debrief;
+    }
+
+    private async Task<Debrief?> PublishDebriefAsync(JsonObject input, ComboKey? combo)
+    {
+        Debrief? debrief;
+        try
+        {
+            debrief = await _debriefer.WriteAsync(input, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Debrief failed", ex);
+            return null;
+        }
+        if (debrief is null) return null;
+
+        Log.Info($"Debrief ({debrief.Source}): {debrief.Text}");
+        Update(s => s with { Debrief = debrief.Text, DebriefSource = debrief.Source });
+        Scheduler.Enqueue(new Utterance(debrief.Text, SpeechPriority.Strategy, "debrief", _clock(), TimeSpan.FromMinutes(10)));
+        WriteDebrief(debrief, combo);
+        DebriefReady?.Invoke(debrief);
+        return debrief;
+    }
+
+    private void WriteDebrief(Debrief debrief, ComboKey? combo)
+    {
+        if (DebriefFolder is not { } folder) return;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, AppPaths.DebriefFileName(combo ?? default, DateTime.Now)), debrief.Text);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not write debrief file", ex);
+        }
+    }
+
+    private void Track(Task task)
+    {
+        lock (PendingDebriefs) PendingDebriefs.Add(task);
     }
 
     private static string Describe(CompletedLap lap)

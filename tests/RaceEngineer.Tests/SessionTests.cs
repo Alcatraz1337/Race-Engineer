@@ -236,4 +236,164 @@ public class SessionTests
         Assert.Equal(ideal.Time[^1], store.GetPersonalBest(reports[0].Combo)!.LapTime, 3);
         Assert.Equal(reports[2].LapTime, session.State.LastLapTime);
     }
+
+    // ---- strategist integration ----
+
+    private sealed class Clock { public DateTime Now = new(2026, 12, 19, 12, 0, 0, DateTimeKind.Utc); }
+
+    private static (EngineerSession Session, Clock Clock, List<Utterance> Calls, List<Debrief> Debriefs) NewSession(EngineerConfig? config = null)
+    {
+        var clock = new Clock();
+        var session = new EngineerSession(new ListSource([]), new InMemoryReferenceStore(), new RuleCoach(), new RecordingSpeaker(),
+            config ?? new EngineerConfig(), () => clock.Now);
+        var calls = new List<Utterance>();
+        var debriefs = new List<Debrief>();
+        session.StrategyCalled += u => { lock (calls) calls.Add(u); };
+        session.DebriefReady += d => { lock (debriefs) debriefs.Add(d); };
+        return (session, clock, calls, debriefs);
+    }
+
+    private static List<TelemetryFrame> Laps(int count, Func<int, Style[]?>? styles = null, float fuelPerLap = 0.04f,
+        SimExtras? extras = null, int trackId = 5)
+    {
+        var profiles = Enumerable.Range(0, count).Select(i => Track.DriveLap(styles?.Invoke(i))).ToList();
+        return Track.GenerateFrames(profiles, new CarIdentity(1, 1, 700), trackId, fuelPerLap: fuelPerLap, extras: extras).ToList();
+    }
+
+    private static void Feed(EngineerSession session, IEnumerable<TelemetryFrame> frames)
+    {
+        foreach (var f in frames) session.OnFrame(f);
+    }
+
+    private static Task AllDebriefs(EngineerSession session)
+    {
+        Task[] tasks;
+        lock (session.PendingDebriefs) tasks = [.. session.PendingDebriefs];
+        return Task.WhenAll(tasks);
+    }
+
+    [Fact]
+    public void Fading_stint_produces_pace_call()
+    {
+        var (session, _, calls, _) = NewSession();
+        // Corner speed drops ~1.5% a lap: the lap time creeps up well beyond 0.25 s a lap.
+        var frames = Laps(9, i => Enumerable.Range(0, Track.CornerCount).Select(_ => new Style(MinSpeedFactor: 1f - 0.015f * i)).ToArray());
+        Feed(session, frames);
+        Assert.Contains(calls, c => c.Text.StartsWith("Pace down"));
+        Assert.All(calls, c => Assert.Equal(SpeechPriority.Strategy, c.Priority));
+    }
+
+    [Fact]
+    public void Race_length_fuel_short_produces_box_call()
+    {
+        var (session, _, calls, _) = NewSession();
+        session.RaceLaps = 12;
+        Feed(session, Laps(6, fuelPerLap: 0.12f));
+        Assert.Contains(calls, c => c.Text.Contains("Box") && c.Text.Contains("fuel"));
+    }
+
+    [Fact]
+    public void Position_loss_produces_call()
+    {
+        var (session, _, calls, _) = NewSession();
+        var extras = new SimExtras(Position: (lap, frac) => lap < 3 || (lap == 3 && frac < 0.5f) ? 3 : 4);
+        Feed(session, Laps(6, extras: extras));
+        Assert.Contains(calls, c => c.Text.Contains("P4") || c.Text.Contains("P3"));
+    }
+
+    [Fact]
+    public async Task Two_minutes_idle_fires_rule_debrief_once()
+    {
+        var (session, clock, _, debriefs) = NewSession();
+        Feed(session, Laps(5));
+        clock.Now = clock.Now.AddSeconds(121);
+        session.Tick();
+        session.Tick();
+        await AllDebriefs(session);
+        Assert.Single(debriefs);
+        Assert.Equal("rules", debriefs[0].Source);
+        Assert.Equal(debriefs[0].Text, session.State.Debrief);
+    }
+
+    [Fact]
+    public async Task Short_pause_does_not_debrief()
+    {
+        var (session, clock, _, debriefs) = NewSession();
+        var frames = Laps(6);
+        Feed(session, frames.Where(f => f.LapNumber <= 5));   // 4 laps completed, lap 5 under way
+        clock.Now = clock.Now.AddSeconds(90);
+        session.Tick();
+        await AllDebriefs(session);
+        Assert.Empty(debriefs);
+
+        Feed(session, frames.Where(f => f.LapNumber > 5));    // lap 5 completes: history continues
+        await AllDebriefs(session);
+        Assert.Empty(debriefs);
+        var debrief = await session.RequestDebriefAsync(false);
+        Assert.StartsWith("5 laps", debrief!.Text);
+    }
+
+    [Fact]
+    public async Task Race_clock_reset_debriefs_previous_session()
+    {
+        var (session, _, _, debriefs) = NewSession();
+        Feed(session, Laps(5, extras: new SimExtras(RaceTimeStart: 0f)));
+        Feed(session, Laps(2, extras: new SimExtras(RaceTimeStart: 0f)).Take(120));
+        await AllDebriefs(session);
+        Assert.Single(debriefs);
+        Assert.StartsWith("4 laps", debriefs[0].Text);
+    }
+
+    [Fact]
+    public void Radio_check_is_enqueued()
+    {
+        var (session, _, calls, _) = NewSession();
+        Feed(session, Laps(4));
+        session.RadioCheck();
+        Assert.True(session.Scheduler.PendingCount > 0);
+        var check = Assert.Single(calls, c => c.Kind == "radio-check");
+        Assert.Equal(SpeechPriority.Strategy, check.Priority);
+        Assert.Equal(TimeSpan.FromSeconds(20), check.MaxAge);
+    }
+
+    [Fact]
+    public async Task Debrief_written_to_folder()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"re-debrief-{Guid.NewGuid():N}");
+        try
+        {
+            var (session, _, _, _) = NewSession();
+            session.DebriefFolder = dir;
+            Feed(session, Laps(5));
+            var debrief = await session.RequestDebriefAsync(false);
+            var file = Assert.Single(Directory.GetFiles(dir, "*.txt"));
+            Assert.Equal(debrief!.Text, File.ReadAllText(file).Trim());
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task Too_few_laps_gives_no_debrief()
+    {
+        var (session, _, _, debriefs) = NewSession();
+        Feed(session, Laps(2));
+        Assert.Null(await session.RequestDebriefAsync(false));
+        Assert.Empty(debriefs);
+    }
+
+    [Fact]
+    public async Task Disabled_strategy_gives_no_automatic_debrief_or_calls()
+    {
+        var (session, clock, calls, debriefs) = NewSession(new EngineerConfig { Strategy = new StrategySettings { Enabled = false } });
+        Feed(session, Laps(5));
+        clock.Now = clock.Now.AddSeconds(200);
+        session.Tick();
+        await AllDebriefs(session);
+        Assert.Empty(debriefs);
+        Assert.Empty(calls);
+        Assert.Null(session.State.Strategy);
+    }
 }

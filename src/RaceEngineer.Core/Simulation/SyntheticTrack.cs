@@ -248,9 +248,11 @@ public sealed class SyntheticTrack
     /// so it differs slightly from the centerline — like real driving lines do.
     /// </summary>
     public IEnumerable<TelemetryFrame> GenerateFrames(IReadOnlyList<Profile> laps, CarIdentity car, int trackId,
-        float lateralOffset = 0f, float fuelPerLap = 0.04f, float wearPerLap = 0.03f, int firstLapNumber = 1)
+        float lateralOffset = 0f, float fuelPerLap = 0.04f, float wearPerLap = 0.03f, int firstLapNumber = 1,
+        SimExtras? extras = null)
     {
         long ts = 100000;
+        var raceClock = extras?.RaceTimeStart ?? 0f;
         float fuel = 1f, wear = 0f;
         float? lastLap = null, bestLap = null;
         for (var li = 0; li < laps.Count; li++)
@@ -268,6 +270,8 @@ public sealed class SyntheticTrack
                 var frac = s / Length;
                 var speed = p.Speed[i] + (p.Speed[i + 1] - p.Speed[i]) * k;
                 var live = Dynamics(s, speed, (p.Speed[i + 1] - p.Speed[i]) / 3.6f / (p.Time[i + 1] - p.Time[i]), t);
+                var slip = MathF.Min(2f, MathF.Abs(live.Accel.X) / 9.81f * 0.6f);
+                float? puddle = extras?.Puddle?.Invoke(li, frac);
                 yield return new TelemetryFrame
                 {
                     Game = "sim",
@@ -287,7 +291,11 @@ public sealed class SyntheticTrack
                     TireWear = new TireQuad(wear + wearPerLap * frac, wear + wearPerLap * frac, wear, wear),
                     Fuel = fuel - fuelPerLap * frac,
                     LapNumber = firstLapNumber + li,
-                    RacePosition = 1,
+                    RacePosition = extras?.Position is { } position ? position(li, frac) : 1,
+                    RaceTime = raceClock + t,
+                    TireCombinedSlip = new TireQuad(slip, slip, slip * 1.1f, slip * 1.1f),
+                    RumbleStrip = default(TireQuad),
+                    PuddleDepth = puddle is { } depth ? new TireQuad(depth, depth, depth, depth) : null,
                     CurrentLapTime = t,
                     LastLapTime = lastLap,
                     BestLapTime = bestLap,
@@ -298,11 +306,20 @@ public sealed class SyntheticTrack
             }
             fuel -= fuelPerLap;
             wear += wearPerLap;
+            raceClock += lapTime;
             lastLap = lapTime;
             bestLap = bestLap is null ? lapTime : MathF.Min(bestLap.Value, lapTime);
         }
     }
 }
+
+/// <summary>Optional race-like extras for <see cref="SyntheticTrack.GenerateFrames"/>.</summary>
+/// <param name="Position">(lap index, lap fraction) → race position.</param>
+/// <param name="Puddle">(lap index, lap fraction) → standing-water depth on all four wheels.</param>
+/// <param name="RaceTimeStart">Race clock at the first frame, seconds.</param>
+public sealed record SimExtras(Func<int, float, int?>? Position = null,
+                               Func<int, float, float>? Puddle = null,
+                               float RaceTimeStart = 0f);
 
 /// <summary>A believable practice stint: a driver who varies a corner or two each lap.</summary>
 public static class SimulatedStint
