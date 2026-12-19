@@ -54,6 +54,13 @@ public static class SettingsSchema
     /// <summary>Config keys that are state, not settings.</summary>
     public static readonly IReadOnlySet<string> Hidden = new HashSet<string> { "AiApiKeyProtected", "FirstRunShown" };
 
+    /// <summary>Section name → page id for keys nobody declared yet.</summary>
+    private static readonly Dictionary<string, string> SectionPage = new()
+    {
+        [""] = "general", ["Ai"] = "ai", ["Speech"] = "voice", ["Overlay"] = "overlay", ["Hud"] = "hud",
+        ["Strategy"] = "strategy", ["Analysis"] = "analysis", ["Scheduler"] = "timing",
+    };
+
     private static SettingField F(string path, string label, FieldKind kind, string? help = null) => new(path, label, kind, help);
 
     public static IReadOnlyList<SettingsPage> Pages { get; } = WithUndeclared(
@@ -169,6 +176,25 @@ public static class SettingsSchema
                 F("Strategy.FuelAverageLaps", "Fuel average over", FieldKind.Integer, "Laps used to estimate consumption.") with { Min = 1, Max = 10, Unit = "laps" },
                 F("Strategy.TireWearWarnings", "Tyre wear warnings at", FieldKind.NumberList, "Comma-separated, 0 = new, 1 = gone. E.g. 0.7, 0.85") with { Min = 0, Max = 1 },
             ]),
+            new("Race strategist", [
+                F("Strategy.Enabled", "Race strategist", FieldKind.Toggle, "Live strategy calls, radio check, session debrief and the overlay strategy row. Fuel and tyre warnings stay on."),
+                F("Strategy.PaceFadeSecondsPerLap", "Pace fade call at", FieldKind.Number) with { Min = 0.05, Max = 2, Unit = "s/lap" },
+                F("Strategy.PaceMinLaps", "Laps needed for a pace trend", FieldKind.Integer) with { Min = 3, Max = 20, Unit = "laps" },
+                F("Strategy.ConsistencyWindowSeconds", "Consistent when laps within", FieldKind.Number) with { Min = 0.05, Max = 2, Unit = "s" },
+                F("Strategy.TyreLimit", "Tyre wear limit", FieldKind.Slider, "Wear level the pit window is planned around.") with { Min = 0.3, Max = 1, Format = "0%" },
+                F("Strategy.ProjectionWarnLaps", "Warn when fuel or tyres end within", FieldKind.Integer) with { Min = 1, Max = 20, Unit = "laps" },
+                F("Strategy.MistakeLossSeconds", "Mistake counts above", FieldKind.Number) with { Min = 0.05, Max = 5, Unit = "s" },
+                F("Strategy.PositionHoldSeconds", "Position change must hold for", FieldKind.Number) with { Min = 0, Max = 30, Unit = "s" },
+                F("Strategy.PuddleDepth", "Puddle depth that counts as wet", FieldKind.Number) with { Min = 0, Max = 1 },
+                F("Strategy.WetRepeatLaps", "Repeat a wet warning after", FieldKind.Integer) with { Min = 1, Max = 50, Unit = "laps" },
+                F("Strategy.RadioCheckHotkey", "Radio check hotkey", FieldKind.Hotkey),
+            ]),
+            new("Debrief", [
+                F("Strategy.DebriefAfterSeconds", "Debrief after a pause of", FieldKind.Integer) with { Min = 30, Max = 3600, Unit = "s" },
+                F("Strategy.DebriefMinLaps", "Minimum laps for a debrief", FieldKind.Integer) with { Min = 1, Max = 50, Unit = "laps" },
+                F("Strategy.DebriefMaxChars", "Debrief length limit", FieldKind.Integer) with { Min = 100, Max = 2000, Unit = "chars" },
+                F("Strategy.DebriefTimeoutSeconds", "AI debrief timeout", FieldKind.Integer) with { Min = 3, Max = 120, Unit = "s" },
+            ]),
         ]),
         new("analysis", "Analysis", "Corner detection thresholds (advanced)",
         [
@@ -216,13 +242,6 @@ public static class SettingsSchema
     }
 
     private static bool IsSection(Type t) => t.IsClass && t != typeof(string) && !t.IsArray;
-
-    /// <summary>Section name → page id for keys nobody declared yet.</summary>
-    private static readonly Dictionary<string, string> SectionPage = new()
-    {
-        [""] = "general", ["Ai"] = "ai", ["Speech"] = "voice", ["Overlay"] = "overlay", ["Hud"] = "hud",
-        ["Strategy"] = "strategy", ["Analysis"] = "analysis", ["Scheduler"] = "timing",
-    };
 
     private static IReadOnlyList<SettingsPage> WithUndeclared(List<SettingsPage> pages)
     {
