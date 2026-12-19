@@ -10,8 +10,8 @@ public partial class ApiKeyWindow : Window
     {
         InitializeComponent();
         Hint.Text = envOverride
-            ? "注意：已设置环境变量 AI_GATEWAY_API_KEY，它优先于这里保存的 key。"
-            : hasKey ? "已保存过一个 key；保存新的会覆盖它。" : "没有 key 时，教练只用规则模板。";
+            ? "Note: the AI_GATEWAY_API_KEY environment variable is set and takes priority over the key saved here."
+            : hasKey ? "A key is already saved; saving a new one replaces it." : "Without a key, the coach only uses rule-based lines.";
         Loaded += (_, _) => Key.Focus();
     }
 

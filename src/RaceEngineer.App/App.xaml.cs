@@ -13,19 +13,19 @@ namespace RaceEngineer.App;
 public partial class App : Application
 {
     private const string FirstRunText = """
-        RaceEngineer 已在托盘运行。
+        RaceEngineer is running in the tray.
 
-        在 Forza Motorsport 里打开遥测：
-          设置 → 游戏玩法和 HUD → UDP 竞赛遥测
-          · 数据输出：开
-          · 数据输出 IP 地址：127.0.0.1
-          · 数据输出 IP 端口：{0}
-          · 数据输出包格式：Dash（如有该选项）
+        Turn on telemetry in Forza Motorsport:
+          Settings → Gameplay & HUD → UDP Race Telemetry
+          · Data Out: On
+          · Data Out IP Address: 127.0.0.1
+          · Data Out IP Port: {0}
+          · Data Out Packet Format: Dash (if available)
 
-        游戏请用「无边框窗口」模式。独占全屏会盖住屏幕浮层。
+        Run the game in borderless window mode. Exclusive fullscreen covers the overlay.
 
-        热键：{1} 显示/隐藏浮层，{2} 切换可操作模式（拖动位置、删除个人最佳）。
-        托盘菜单里可以设置 AI key、开关播报和浮层。没有 AI key 时教练使用规则模板。
+        Hotkeys: {1} shows/hides the overlay, {2} toggles interactive mode (drag it, delete the PB).
+        The tray menu sets the AI key and turns voice and overlay on or off. Without an AI key the coach uses rule-based lines.
         """;
 
     private Mutex? _single;
@@ -42,7 +42,7 @@ public partial class App : Application
         _single = new Mutex(true, @"Local\RaceEngineer.App", out var first);
         if (!first)
         {
-            MessageBox.Show("RaceEngineer 已经在运行（看托盘图标）。", "RaceEngineer");
+            MessageBox.Show("RaceEngineer is already running (see the tray icon).", "RaceEngineer");
             Shutdown();
             return;
         }
@@ -71,7 +71,7 @@ public partial class App : Application
         {
             Log.Warn($"Hotkey {spec} unavailable (in use by another app?)");
             Dispatcher.BeginInvoke(() => _tray?.ShowBalloonTip(6000, "RaceEngineer",
-                $"热键 {spec} 被其他程序占用。可在配置文件 Overlay 里改热键，或用托盘菜单操作浮层。", Forms.ToolTipIcon.Warning));
+                $"Hotkey {spec} is taken by another program. Change it under Overlay in the config file, or use the tray menu.", Forms.ToolTipIcon.Warning));
         };
         _overlay.ToggleHotkeyPressed += ToggleAllOverlays;
         _overlay.InteractHotkeyPressed += ToggleInteractive;
@@ -89,7 +89,7 @@ public partial class App : Application
         if (!config.FirstRunShown)
         {
             MessageBox.Show(string.Format(FirstRunText, config.UdpPort, config.Overlay.ToggleHotkey, config.Overlay.InteractHotkey),
-                "RaceEngineer · 首次运行", MessageBoxButton.OK, MessageBoxImage.Information);
+                "RaceEngineer · First run", MessageBoxButton.OK, MessageBoxImage.Information);
             _engine.SaveConfig(c => c with { FirstRunShown = true });
         }
         OfferTtsDownload(config);
@@ -100,8 +100,8 @@ public partial class App : Application
         if (!config.Speech.Engine.Equals("kokoro", StringComparison.OrdinalIgnoreCase) || ModelDownloader.KokoroInstalled(config.Speech))
             return;
         var answer = MessageBox.Show(
-            "还没有安装 Kokoro 中文语音模型（约 150 MB，CPU 运行，不占显卡）。现在下载吗？\n\n不下载的话会先用 Windows 自带语音。",
-            "RaceEngineer · 语音模型", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            "The English voice model isn't installed yet (~150 MB, runs on CPU, no GPU). Download now?\n\nUntil then the built-in Windows voice is used.",
+            "RaceEngineer · Voice model", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes) return;
         _ = Task.Run(async () =>
         {
@@ -110,14 +110,14 @@ public partial class App : Application
                 await ModelDownloader.DownloadKokoroAsync(p => Log.Info($"Kokoro download: {p}"));
                 Dispatcher.Invoke(() =>
                 {
-                    _tray?.ShowBalloonTip(4000, "RaceEngineer", "语音模型已安装，已切换到 Kokoro。", Forms.ToolTipIcon.Info);
+                    _tray?.ShowBalloonTip(4000, "RaceEngineer", "Voice model installed, switched to Kokoro.", Forms.ToolTipIcon.Info);
                     _engine?.Restart();
                 });
             }
             catch (Exception ex)
             {
                 Log.Error("Kokoro download failed", ex);
-                Dispatcher.Invoke(() => _tray?.ShowBalloonTip(6000, "RaceEngineer", $"语音模型下载失败：{ex.Message}", Forms.ToolTipIcon.Warning));
+                Dispatcher.Invoke(() => _tray?.ShowBalloonTip(6000, "RaceEngineer", $"Voice model download failed: {ex.Message}", Forms.ToolTipIcon.Warning));
             }
         });
     }
@@ -125,20 +125,20 @@ public partial class App : Application
     private void BuildTray()
     {
         var menu = new Forms.ContextMenuStrip();
-        _speechItem = new Forms.ToolStripMenuItem("语音播报", null, (_, _) => ToggleSpeech()) { Checked = _engine!.Config.Speech.Enabled };
-        _overlayItem = new Forms.ToolStripMenuItem("屏幕浮层", null, (_, _) => ToggleOverlay()) { Checked = _engine.Config.Overlay.Enabled };
+        _speechItem = new Forms.ToolStripMenuItem("Voice", null, (_, _) => ToggleSpeech()) { Checked = _engine!.Config.Speech.Enabled };
+        _overlayItem = new Forms.ToolStripMenuItem("Overlay", null, (_, _) => ToggleOverlay()) { Checked = _engine.Config.Overlay.Enabled };
         menu.Items.Add(_speechItem);
         menu.Items.Add(_overlayItem);
-        _hudItem = new Forms.ToolStripMenuItem("仪表 HUD", null, (_, _) => ToggleHud()) { Checked = _engine.Config.Hud.Enabled };
+        _hudItem = new Forms.ToolStripMenuItem("HUD", null, (_, _) => ToggleHud()) { Checked = _engine.Config.Hud.Enabled };
         menu.Items.Add(_hudItem);
-        menu.Items.Add(new Forms.ToolStripMenuItem("浮层可操作（拖动/删除个人最佳）", null, (_, _) => ToggleInteractive()));
+        menu.Items.Add(new Forms.ToolStripMenuItem("Overlay interactive (drag / delete PB)", null, (_, _) => ToggleInteractive()));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("设置 AI key…", null, (_, _) => SetApiKey());
-        menu.Items.Add("打开配置文件", null, (_, _) => Open("notepad.exe", AppPaths.Config));
-        menu.Items.Add("重新加载配置", null, (_, _) => _engine.Restart());
-        menu.Items.Add("打开数据文件夹（录像/日志）", null, (_, _) => Open("explorer.exe", AppPaths.Root));
+        menu.Items.Add("Set AI key…", null, (_, _) => SetApiKey());
+        menu.Items.Add("Open config file", null, (_, _) => Open("notepad.exe", AppPaths.Config));
+        menu.Items.Add("Reload config", null, (_, _) => _engine.Restart());
+        menu.Items.Add("Open data folder (recordings/logs)", null, (_, _) => Open("explorer.exe", AppPaths.Root));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("退出", null, (_, _) => Shutdown());
+        menu.Items.Add("Exit", null, (_, _) => Shutdown());
 
         _tray = new Forms.NotifyIcon
         {
@@ -202,7 +202,7 @@ public partial class App : Application
         {
             _engine.SaveConfig(c => c.WithApiKey(key));
             _engine.Restart();
-            _tray?.ShowBalloonTip(3000, "RaceEngineer", "AI key 已保存。", Forms.ToolTipIcon.Info);
+            _tray?.ShowBalloonTip(3000, "RaceEngineer", "AI key saved.", Forms.ToolTipIcon.Info);
         }
     }
 

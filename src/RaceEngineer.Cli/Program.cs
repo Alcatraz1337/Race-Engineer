@@ -214,7 +214,7 @@ internal static class Program
 
     private static async Task<int> Say(string text)
     {
-        if (string.IsNullOrWhiteSpace(text)) text = "1:48.3，比最佳慢4成，主要丢在T4，刹车早了十几米，晚点刹。";
+        if (string.IsNullOrWhiteSpace(text)) text = "1:48.3, 4 tenths off your best. Lost it into T4, braked 15m early, brake later.";
         var config = EngineerConfig.Load();
         var speaker = SpeakerFactory.Create(config.Speech, Console.WriteLine);
         Console.WriteLine($"Display: {text}\nSpoken:  {SpeechText.ForSpeech(text)}");

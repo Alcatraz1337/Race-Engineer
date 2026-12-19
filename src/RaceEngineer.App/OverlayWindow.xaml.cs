@@ -94,7 +94,7 @@ public partial class OverlayWindow : Window
         }).ToList();
         NoCorners.Visibility = s.TopCorners.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (s.TopCorners.Count == 0 && s.LastLapTime is not null)
-            NoCorners.Text = s.DeltaBest is null && s.DeltaPrevious is null ? "下一圈开始逐弯对比" : "没有明显丢时间的弯";
+            NoCorners.Text = s.DeltaBest is null && s.DeltaPrevious is null ? "Corner comparison starts next lap" : "Nothing big lost in the corners";
 
         Advice.Text = s.Advice ?? "—";
         Advice.Foreground = s.Advice is null ? Dim : Ink;
@@ -131,7 +131,7 @@ public partial class OverlayWindow : Window
 
     private void DeletePb_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "删除当前车+赛道组合的个人最佳圈？下一条有效圈会成为新的参考。", "RaceEngineer",
+        if (MessageBox.Show(this, "Delete the personal best for this car + track? The next valid lap becomes the new reference.", "RaceEngineer",
                 MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
             DeletePersonalBestRequested?.Invoke();
     }

@@ -53,7 +53,7 @@ public sealed class EngineHost : IDisposable
             catch (Exception ex)
             {
                 Log.Error("Engine stopped", ex);
-                StateChanged?.Invoke(session.State with { Status = $"引擎出错：{ex.Message}（端口 {Config.UdpPort} 被占用？）" });
+                StateChanged?.Invoke(session.State with { Status = $"Engine error: {ex.Message} (is port {Config.UdpPort} in use?)" });
             }
         });
         Log.Info($"Engine started: UDP {Config.UdpPort}, AI {(Config.GetApiKey() is null ? "no key (rule templates)" : Config.Ai.Model)}, " +

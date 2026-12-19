@@ -55,7 +55,7 @@
                         <StackPanel Grid.Column="2" Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Label}" Text="Δ PB " />
                             <TextBlock x:Name="DeltaBest" FontFamily="{StaticResource Num}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Dim}" Text="—" MinWidth="48" />
-                            <TextBlock Style="{StaticResource Label}" Text="  Δ 上圈 " FontFamily="{StaticResource Cjk}" />
+                            <TextBlock Style="{StaticResource Label}" Text="  Δ LAST " />
                             <TextBlock x:Name="DeltaPrev" FontFamily="{StaticResource Num}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Dim}" Text="—" MinWidth="48" />
                         </StackPanel>
                     </Grid>
@@ -78,7 +78,7 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <TextBlock x:Name="NoCorners" FontFamily="{StaticResource Cjk}" FontSize="12" Foreground="{StaticResource Dim}" Text="跑完一圈后显示逐弯对比" />
+                    <TextBlock x:Name="NoCorners" FontFamily="{StaticResource Cjk}" FontSize="12" Foreground="{StaticResource Dim}" Text="Corner-by-corner comparison after your first lap" />
 
                     <!-- Engineer -->
                     <Border Height="1" Background="{StaticResource Rule}" Margin="0,7,0,6" />
@@ -103,7 +103,7 @@
                             <TextBlock Style="{StaticResource Label}" Text="FUEL" />
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="Fuel" FontFamily="{StaticResource Num}" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource Ink}" Text="—" />
-                                <TextBlock FontFamily="{StaticResource Cjk}" FontSize="11" Foreground="{StaticResource Dim}" Text=" 圈" VerticalAlignment="Bottom" Margin="0,0,0,4" />
+                                <TextBlock FontFamily="{StaticResource Cjk}" FontSize="11" Foreground="{StaticResource Dim}" Text=" laps" VerticalAlignment="Bottom" Margin="0,0,0,4" />
                             </StackPanel>
                         </StackPanel>
                         <!-- Tires as seen from above: FL FR / RL RR -->
@@ -111,14 +111,14 @@
                     </Grid>
 
                     <TextBlock x:Name="Status" Margin="0,7,0,0" FontFamily="{StaticResource Cjk}" FontSize="10.5" Foreground="{StaticResource Dim}"
-                               TextTrimming="CharacterEllipsis" Text="等待遥测…" />
+                               TextTrimming="CharacterEllipsis" Text="Waiting for telemetry…" />
 
                     <!-- Interactive mode only -->
                     <StackPanel x:Name="InteractPanel" Visibility="Collapsed" Margin="0,8,0,0">
                         <TextBlock FontFamily="{StaticResource Cjk}" FontSize="11" Foreground="{StaticResource Dim}" TextWrapping="Wrap"
-                                   Text="可拖动调整位置。完成后按热键回到点击穿透。" />
+                                   Text="Drag to reposition. Press the hotkey again to go back to click-through." />
                         <Button x:Name="DeletePb" Margin="0,6,0,0" Padding="8,3" HorizontalAlignment="Left" FontFamily="{StaticResource Cjk}"
-                                Content="删除这条个人最佳" Click="DeletePb_Click" />
+                                Content="Delete this personal best" Click="DeletePb_Click" />
                     </StackPanel>
                 </StackPanel>
             </Grid>
