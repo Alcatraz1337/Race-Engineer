@@ -186,7 +186,7 @@ public static class SettingsSchema
             new("Warnings", [
                 F("Strategy.FuelLapsWarning", "Fuel warning below", FieldKind.Number) with { Min = 0, Max = 20, Unit = "laps" },
                 F("Strategy.FuelAverageLaps", "Fuel average over", FieldKind.Integer, "Laps used to estimate consumption.") with { Min = 1, Max = 10, Unit = "laps" },
-                F("Strategy.TireWearWarnings", "Tyre wear warnings at", FieldKind.NumberList, "Comma-separated, 0 = new, 1 = gone. E.g. 0.7, 0.85") with { Min = 0, Max = 1 },
+                F("Strategy.TireWearWarnings", "Tyre wear warnings at", FieldKind.NumberList, "Comma-separated, 0 = new, 1 = gone. E.g. 0.5, 0.7") with { Min = 0, Max = 1 },
             ]),
             new("Race strategist", [
                 F("Strategy.Enabled", "Race strategist", FieldKind.Toggle, "Live strategy calls, radio check, session debrief and the overlay strategy row. Fuel and tyre warnings stay on."),

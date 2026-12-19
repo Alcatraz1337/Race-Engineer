@@ -100,8 +100,8 @@ calls per lap, mid-lap and end-of-lap combined (warnings are not capped):
   text files in `%LOCALAPPDATA%\RaceEngineer\debriefs\`.
 
 The overlay gets a strategy row under the fuel figure (`lap 4/15 · P3 · fuel 8.5 laps · Front-left 12 laps · pace +0.12 s/lap ·
-box L14`, only the parts that are known; the race lap shows once the race length is set and the start is marked). `Strategy.Enabled = false` turns off all of this (calls, radio check,
-automatic debrief, the row); the fuel and tyre-wear warnings stay on.
+box L14`, only the parts that are known; the race lap shows once the race length is set). `Strategy.Enabled = false` turns off all of this (calls, radio check,
+automatic debrief, the row, the mid-lap wear/heat/fuel calls); only the lap-end low-fuel warning stays on.
 
 ### HUD
 
@@ -188,7 +188,7 @@ one. Corner detection and comparison thresholds live in the config's `Analysis` 
 | `Speech.KokoroUnloadAfterSeconds` | unload the voice model after this many idle seconds to save memory, default 30; 0 = keep loaded |
 | `Strategy.FuelLapsWarning` | warn when fewer than this many laps of fuel are left, default 2 |
 | `Strategy.TireWearWarnings` | tyre wear warning levels, default 0.5 / 0.7 (called mid-lap) |
-| `Strategy.Enabled` | race strategist on/off (live calls, radio check, debrief, overlay row), default `true`; fuel and tyre warnings stay on |
+| `Strategy.Enabled` | race strategist on/off (live calls, radio check, debrief, overlay row), default `true`; only the lap-end low-fuel warning stays on |
 | `Strategy.PaceFadeSecondsPerLap` / `PaceMinLaps` | tyre-fade call when clean laps slow by this much per lap (default 0.25) over at least this many laps (default 4) |
 | `Strategy.ConsistencyWindowSeconds` | laps within this many seconds count as consistent, default 0.25 |
 | `Strategy.TyreLimit` | tyre wear the pit window is planned around, default 0.85 |

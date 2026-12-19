@@ -49,7 +49,7 @@ public sealed class EngineerSession
     private readonly LapCoordinator _coordinator;
     private readonly LapRecorder _laps;
     private readonly ICoach _coach;
-    private readonly CoachSettings _coachSettings;
+    private volatile CoachSettings _coachSettings;
     private readonly RaceStrategist _strategist;
     private readonly StrategySettings _strategySettings;
     private readonly IDebriefer _debriefer;
@@ -108,6 +108,9 @@ public sealed class EngineerSession
 
     /// <summary>Automatic debriefs in flight (session end, idle); awaited by tests and the CLI.</summary>
     public List<Task> PendingDebriefs { get; } = [];
+
+    /// <summary>Applies a new coach mode from the next lap on, without restarting the session (the race state stays).</summary>
+    public void SetCoachSettings(CoachSettings settings) => _coachSettings = settings;
 
     /// <summary>Race length in laps, for pit-window calls; kept across combo changes. Setting it is silent; see <see cref="SetRaceLaps"/>.</summary>
     public int? RaceLaps
@@ -329,7 +332,8 @@ public sealed class EngineerSession
             Status = "Receiving",
         });
 
-        if (_coachSettings.IsOff())
+        var coachSettings = _coachSettings; // one read: a live change must not split this lap's decision
+        if (coachSettings.IsOff())
         {
             Update(s => s with { Advice = null, AdviceSource = null });
             return;
@@ -342,7 +346,7 @@ public sealed class EngineerSession
                 var advice = await _coach.AdviseAsync(report, CancellationToken.None);
                 if (advice is null) return;
                 Log.Info($"Advice ({advice.Source}): {advice.Text}");
-                if (CoachSettings.ShouldSpeak(_coachSettings, report))
+                if (CoachSettings.ShouldSpeak(coachSettings, report))
                     Scheduler.Enqueue(new Utterance(advice.Text, SpeechPriority.Coach, "coach", DateTime.UtcNow, TimeSpan.FromSeconds(90)));
                 Update(s => s with { Advice = advice.Text, AdviceSource = advice.Source });
                 AdviceReady?.Invoke(advice, report);

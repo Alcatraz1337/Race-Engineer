@@ -301,6 +301,21 @@ public class SessionTests
     }
 
     [Fact]
+    public async Task Coach_mode_change_applies_without_restart()
+    {
+        var ideal = Track.DriveLap();
+        var frames = Track.GenerateFrames([ideal, ideal, ideal], new CarIdentity(1, 1, 700), 3).ToList();
+        var coach = new CountingCoach();
+        var session = new EngineerSession(new ListSource(frames), new InMemoryReferenceStore(), coach, new RecordingSpeaker(),
+            new EngineerConfig { Coach = new CoachSettings { Mode = "on" } });
+        session.SetCoachSettings(new CoachSettings { Mode = "off" });
+        await session.RunAsync(default);
+        await Task.WhenAll(session.PendingCoaching);
+        Assert.Equal(0, coach.Calls);
+        Assert.Null(session.State.Advice);
+    }
+
+    [Fact]
     public async Task Coach_big_speaks_only_big_losses()
     {
         var (coach, session, spoken) = await RunCoachMode("big", smallLoss: true);

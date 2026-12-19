@@ -234,7 +234,11 @@ public partial class App : Application
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("AI coach settings…", null, (_, _) => OpenSettings("ai"));
         menu.Items.Add("Open config file", null, (_, _) => Open("notepad.exe", AppPaths.Config));
-        menu.Items.Add("Reload config", null, (_, _) => _engine.Restart());
+        menu.Items.Add("Reload config", null, (_, _) =>
+        {
+            _engine.Restart();
+            RefreshCoachChecks(_engine.Config);
+        });
         menu.Items.Add("Open data folder (recordings/logs)", null, (_, _) => Open("explorer.exe", AppPaths.Root));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => Shutdown());
@@ -251,7 +255,7 @@ public partial class App : Application
 
     private readonly List<(Forms.ToolStripMenuItem Item, string Mode)> _coachItems = [];
 
-    /// <summary>Tray "Coach calls": On / Big mistakes only / Off. Saves Coach.Mode and restarts the engine to apply it.</summary>
+    /// <summary>Tray "Coach calls": On / Big mistakes only / Off. Saves Coach.Mode and applies it to the running session.</summary>
     private Forms.ToolStripMenuItem BuildCoachMenu()
     {
         var parent = new Forms.ToolStripMenuItem("Coach calls");
@@ -273,9 +277,11 @@ public partial class App : Application
 
     private void SetCoachMode(string mode)
     {
-        _engine!.SaveConfig(c => c with { Coach = c.Coach with { Mode = mode } });
+        if (string.Equals(_engine!.Config.Coach.Mode, mode, StringComparison.OrdinalIgnoreCase)) return;
+        _engine.SaveConfig(c => c with { Coach = c.Coach with { Mode = mode } });
         RefreshCoachChecks(_engine.Config);
-        _engine.Restart();
+        // Applied live: a restart would wipe the race start mark, race lap count and strategist state.
+        _engine.Session?.SetCoachSettings(_engine.Config.Coach);
     }
 
     /// <summary>Tray "Debrief now": the result also appears in the overlay; tell the driver when there is nothing to say.</summary>
