@@ -336,3 +336,143 @@ public class ProjectionTests
         Assert.Equal(0.05f, p.WearPerLap!.Value.RL, 0.001f);
     }
 }
+
+public class PositionWatchTests
+{
+    private static readonly StrategySettings S = new();
+
+    private static TelemetryFrame F(long ms, int? pos, int lap = 1) => StrategyTestData.Frame(ms, position: pos, lap: lap);
+
+    private static LapReport Report(float delta, params (int Corner, float Loss)[] corners) => new()
+    {
+        Combo = new ComboKey("test", StrategyTestData.Car, 1), LapNumber = 1, LapTime = 90f, Kind = LapKind.Flying,
+        VsPrevious = new LapComparison(90f, 0, delta,
+            corners.Select(c => new CornerComparison(c.Corner, c.Loss, null, 0f, null, 100f, 100f)).ToList()),
+    };
+
+    [Fact]
+    public void Brief_swap_is_ignored()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, 4), null);
+        w.OnFrame(F(1000, 3), 2);
+        w.OnFrame(F(2000, 4), 2);
+        w.OnFrame(F(6000, 4), null);
+        Assert.Equal(4, w.Position);
+        Assert.Empty(w.History);
+        Assert.Null(w.OnLapCompleted(StrategyTestData.Lap(1), null));
+    }
+
+    [Fact]
+    public void Gain_after_hold()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, 4), null);
+        w.OnFrame(F(1000, 3), 2);
+        w.OnFrame(F(3000, 3), 2);
+        Assert.Equal(4, w.Position); // not held long enough yet
+        w.OnFrame(F(5000, 3), 2);
+        Assert.Equal(3, w.Position);
+        Assert.Equal(4, w.StartPosition);
+        var c = Assert.Single(w.History);
+        Assert.Equal(new PositionChange(1, 4, 3, 2), c);
+        Assert.Equal("Up to P3.", w.OnLapCompleted(StrategyTestData.Lap(1), null));
+        Assert.Null(w.OnLapCompleted(StrategyTestData.Lap(2), null)); // cleared
+        Assert.Single(w.History);
+    }
+
+    [Fact]
+    public void Gain_of_two_is_counted()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, 5), null);
+        w.OnFrame(F(1000, 3), 1);
+        w.OnFrame(F(5000, 3), 1);
+        Assert.Equal("Up 2, P3.", w.OnLapCompleted(StrategyTestData.Lap(1), null));
+    }
+
+    [Fact]
+    public void Loss_at_costly_corner_names_it()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, 4), null);
+        w.OnFrame(F(1000, 5), 3);
+        w.OnFrame(F(5000, 5), 6);
+        Assert.Equal("Lost P4 at T3, that cost you.",
+            w.OnLapCompleted(StrategyTestData.Lap(1), Report(1.0f, (2, 0.1f), (3, 0.5f))));
+    }
+
+    [Fact]
+    public void Loss_on_clean_normal_lap()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, 4), null);
+        w.OnFrame(F(1000, 5), 3);
+        w.OnFrame(F(5000, 5), 3);
+        var call = w.OnLapCompleted(StrategyTestData.Lap(1), Report(0.2f, (2, 0.1f), (3, 0.1f)));
+        Assert.Contains("just quicker", call);
+        Assert.Equal("P5, clean lap, he's just quicker.", call);
+    }
+
+    [Fact]
+    public void Loss_otherwise_is_plain()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, 4), null);
+        w.OnFrame(F(1000, 5), 3);
+        w.OnFrame(F(5000, 5), 3);
+        Assert.Equal("Down to P5.", w.OnLapCompleted(StrategyTestData.Lap(1), null));
+    }
+
+    [Fact]
+    public void Standing_start_summary()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, 6, lap: 0), null);
+        w.OnFrame(F(1000, 4, lap: 0), 1);
+        w.OnFrame(F(5000, 4, lap: 0), 1);
+        Assert.Equal("P4 after lap one, gained 2.",
+            w.OnLapCompleted(StrategyTestData.Lap(0, kind: LapKind.StandingStart), null));
+    }
+
+    [Fact]
+    public void Standing_start_loss_and_unchanged()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, 4, lap: 0), null);
+        w.OnFrame(F(1000, 6, lap: 0), 1);
+        w.OnFrame(F(5000, 6, lap: 0), 1);
+        Assert.Equal("P6 after lap one, lost 2.",
+            w.OnLapCompleted(StrategyTestData.Lap(0, kind: LapKind.StandingStart), null));
+
+        var w2 = new PositionWatch(S);
+        w2.OnFrame(F(0, 4, lap: 0), null);
+        Assert.Equal("P4 after lap one.", w2.OnLapCompleted(StrategyTestData.Lap(0, kind: LapKind.StandingStart), null));
+    }
+
+    [Fact]
+    public void No_position_data_no_calls()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, null), null);
+        w.OnFrame(F(10000, null), null);
+        Assert.Null(w.Position);
+        Assert.Empty(w.History);
+        Assert.Null(w.OnLapCompleted(StrategyTestData.Lap(1), null));
+        Assert.Null(w.OnLapCompleted(StrategyTestData.Lap(0, kind: LapKind.StandingStart), null));
+    }
+
+    [Fact]
+    public void Reset_clears_everything()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, 4), null);
+        w.OnFrame(F(1000, 3), 2);
+        w.OnFrame(F(5000, 3), 2);
+        w.Reset();
+        Assert.Null(w.Position);
+        Assert.Null(w.StartPosition);
+        Assert.Empty(w.History);
+        Assert.Null(w.OnLapCompleted(StrategyTestData.Lap(1), null));
+    }
+}
