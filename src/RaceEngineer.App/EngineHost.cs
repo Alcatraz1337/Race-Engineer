@@ -29,7 +29,7 @@ public sealed class EngineHost : IDisposable
     public void Start()
     {
         Config = EngineerConfig.Load();
-        _speaker = new DeferredSpeaker(Config.Speech);
+        _speaker = new DeferredSpeaker(Config.Speech, Config.Scheduler.SecondsPerChar);
         var coach = new FallbackCoach(new AiCoach(_http, Config.Ai, Config.GetApiKey), new RuleCoach(),
             TimeSpan.FromSeconds(Config.Ai.TimeoutSeconds), Log.Warn);
 
@@ -111,9 +111,11 @@ public sealed class EngineHost : IDisposable
 public sealed class DeferredSpeaker : IPreparingSpeaker, IDisposable
 {
     private readonly Task<ISpeaker> _inner;
+    private readonly float _secondsPerChar;
 
-    public DeferredSpeaker(SpeechSettings settings)
+    public DeferredSpeaker(SpeechSettings settings, float secondsPerChar)
     {
+        _secondsPerChar = secondsPerChar;
         _inner = Task.Run(() => SpeakerFactory.Create(settings, Log.Info));
     }
 
@@ -128,7 +130,7 @@ public sealed class DeferredSpeaker : IPreparingSpeaker, IDisposable
     {
         if (!_inner.IsCompletedSuccessfully) return null;
         // Non-preparing engines (Windows voice) synthesize fast; let the scheduler estimate.
-        return _inner.Result is IPreparingSpeaker p ? p.PreparedDuration(text) : TimeSpan.FromSeconds(text.Length * 0.22 + 0.3);
+        return _inner.Result is IPreparingSpeaker p ? p.PreparedDuration(text) : TimeSpan.FromSeconds(AnnouncementScheduler.EstimateSeconds(text, _secondsPerChar));
     }
 
     public void Dispose()

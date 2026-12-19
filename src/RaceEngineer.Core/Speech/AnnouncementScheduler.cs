@@ -31,8 +31,8 @@ public sealed record SchedulerSettings
 {
     public float MinThrottle { get; init; } = 0.9f;
     public float MaxBrake { get; init; } = 0.05f;
-    /// <summary>Seconds of speech per Chinese character (TTS speaking rate).</summary>
-    public float SecondsPerChar { get; init; } = 0.22f;
+    /// <summary>Seconds of speech per character of English display text (TTS speaking rate).</summary>
+    public float SecondsPerChar { get; init; } = 0.07f;
     /// <summary>Extra distance kept free before the next braking point (m).</summary>
     public float SafetyMarginM { get; init; } = 60f;
     /// <summary>Without a corner map: how long the straight conditions must hold first (s).</summary>
@@ -121,7 +121,11 @@ public sealed class AnnouncementScheduler(ISpeaker speaker, SchedulerSettings? s
     public float Duration(Utterance u) =>
         speaker is IPreparingSpeaker p && p.PreparedDuration(u.Text) is { } d
             ? (float)d.TotalSeconds
-            : u.Text.Length * _s.SecondsPerChar + 0.3f;
+            : (float)EstimateSeconds(u.Text, _s.SecondsPerChar);
+
+    /// <summary>Speech length guess before audio exists: text rate + pauses + the radio chirp and click.</summary>
+    public static double EstimateSeconds(string text, float secondsPerChar) =>
+        text.Length * secondsPerChar + 0.3 + RadioEffect.LeadSeconds + RadioEffect.TailSeconds;
 
     /// <summary>Not ready while a preparing speaker is still synthesizing (we'd start late and talk into a corner).</summary>
     private bool Ready(Utterance u) => speaker is not IPreparingSpeaker p || p.PreparedDuration(u.Text) is not null;

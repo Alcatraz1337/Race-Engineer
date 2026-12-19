@@ -62,9 +62,10 @@ public sealed class KokoroSpeaker : IPreparingSpeaker, IDisposable
         var model = new[] { "model.int8.onnx", "model.onnx" }.Select(f => Path.Combine(dir, f)).FirstOrDefault(File.Exists)
                     ?? throw new FileNotFoundException($"Kokoro model not found in {dir}. Run: RaceEngineer.Cli download-tts");
         string P(string f) => Path.Combine(dir, f);
-        // English lexicon first (British for vale, id 2); the Chinese one only helps with stray CJK.
-        var english = settings.KokoroSpeakerId == 2 ? "lexicon-gb-en.txt" : "lexicon-us-en.txt";
-        var lexicons = new[] { english, "lexicon-zh.txt" }.Select(P).Where(File.Exists);
+        // Both English lexicons, the voice's accent first (British for vale, id 2): each lacks words the other has
+        // (GB has no "seconds"), and sherpa-onnx 2.x skips out-of-lexicon words instead of falling back to espeak.
+        var english = settings.KokoroSpeakerId == 2 ? new[] { "lexicon-gb-en.txt", "lexicon-us-en.txt" } : ["lexicon-us-en.txt", "lexicon-gb-en.txt"];
+        var lexicons = english.Append("lexicon-zh.txt").Select(P).Where(File.Exists);
         var fsts = new[] { "date-zh.fst", "number-zh.fst" }.Select(P).Where(File.Exists);
 
         var config = new OfflineTtsConfig();

@@ -49,7 +49,7 @@ public static partial class SpeechText
             return $"{NumberWords.Integer(long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))} {secWords} point {NumberWords.Integer(m.Groups[3].Value[0] - '0')}";
         });
         s = CornerRegex().Replace(s, m => $"turn {m.Groups[1].Value}");
-        s = KmhRegex().Replace(s, "$1 kilometres per hour");
+        s = KmhRegex().Replace(s, "$1 k p h"); // Kokoro's lexicon has no "kilometres"
         s = MeterUnitRegex().Replace(s, m => $"{m.Groups[1].Value} {(m.Groups[1].Value == "1" ? "metre" : "metres")}");
         s = SecondUnitRegex().Replace(s, m => $"{m.Groups[1].Value} {(m.Groups[1].Value == "1" ? "second" : "seconds")}");
         s = PercentRegex().Replace(s, "$1 percent");

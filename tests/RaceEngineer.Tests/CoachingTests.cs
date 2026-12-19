@@ -46,7 +46,7 @@ public class SpeechTextTests
             SpeechText.ForSpeech("1:48.3, 4 tenths off your best. Lost it into T4, braked 15m early."));
         Assert.Equal("one oh five point two", SpeechText.ForSpeech("1:05.2"));
         Assert.Equal("forty-five point zero seconds", SpeechText.ForSpeech("45.0s"));
-        Assert.Equal("one point three seconds, five kilometres per hour slow", SpeechText.ForSpeech("1.3s, 5 km/h slow"));
+        Assert.Equal("one point three seconds, five k p h slow", SpeechText.ForSpeech("1.3s, 5 km/h slow"));
         Assert.Equal("one metre", SpeechText.ForSpeech("1m"));
         Assert.Equal("Front-left at seventy percent wear.", SpeechText.ForSpeech("Front-left at 70% wear."));
         Assert.Equal("Fuel for two more laps.", SpeechText.ForSpeech("Fuel for 2 more laps."));

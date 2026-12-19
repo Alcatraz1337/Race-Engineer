@@ -31,6 +31,22 @@ public class ConfigTests
     public void Default_voice_is_english() => Assert.Equal(0, new SpeechSettings().KokoroSpeakerId);
 
     [Fact]
+    public void Speech_estimate_fits_english_and_radio_lead()
+    {
+        Assert.Equal(0.07f, new RaceEngineer.Core.Speech.SchedulerSettings().SecondsPerChar);
+        Assert.Equal(80 * 0.07 + 0.3 + 0.3, RaceEngineer.Core.Speech.AnnouncementScheduler.EstimateSeconds(new string('x', 80), 0.07f), 3);
+    }
+
+    [Fact]
+    public void Load_migrates_chinese_speaking_rate()
+    {
+        var path = TempPath();
+        new EngineerConfig { Scheduler = new RaceEngineer.Core.Speech.SchedulerSettings { SecondsPerChar = 0.22f } }.Save(path);
+        Assert.Equal(0.07f, EngineerConfig.Load(path).Scheduler.SecondsPerChar);
+        File.Delete(path);
+    }
+
+    [Fact]
     public void Radio_settings_default_on()
     {
         var s = new SpeechSettings();

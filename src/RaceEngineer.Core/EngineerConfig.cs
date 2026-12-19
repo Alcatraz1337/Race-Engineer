@@ -105,6 +105,12 @@ public sealed record EngineerConfig
             config = config with { Speech = config.Speech with { KokoroSpeakerId = 0 } };
             config.Save(path);
         }
+        // 0.22 s/char was the Chinese speaking rate; English text is ~3x denser per second of speech.
+        if (config.Scheduler.SecondsPerChar > 0.15f)
+        {
+            config = config with { Scheduler = config.Scheduler with { SecondsPerChar = 0.07f } };
+            config.Save(path);
+        }
         return config;
     }
 
