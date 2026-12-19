@@ -49,6 +49,7 @@ public static partial class SpeechText
             return $"{NumberWords.Integer(long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))} {secWords} point {NumberWords.Integer(m.Groups[3].Value[0] - '0')}";
         });
         s = CornerRegex().Replace(s, m => $"turn {m.Groups[1].Value}");
+        s = PositionRegex().Replace(s, m => $"P {NumberWords.Integer(long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))}");
         s = KmhRegex().Replace(s, "$1 k p h"); // Kokoro's lexicon has no "kilometres"
         s = MeterUnitRegex().Replace(s, m => $"{m.Groups[1].Value} {(m.Groups[1].Value == "1" ? "metre" : "metres")}");
         s = SecondUnitRegex().Replace(s, m => $"{m.Groups[1].Value} {(m.Groups[1].Value == "1" ? "second" : "seconds")}");
@@ -60,6 +61,7 @@ public static partial class SpeechText
 
     [GeneratedRegex(@"(\d+):(\d{2})\.(\d)")] private static partial Regex LapTimeRegex();
     [GeneratedRegex(@"(?<![A-Za-z])T\s?(\d{1,2})(?!\d)")] private static partial Regex CornerRegex();
+    [GeneratedRegex(@"(?<![A-Za-z])P(\d{1,2})(?!\d)")] private static partial Regex PositionRegex();
     [GeneratedRegex(@"(\d)\s?km/h", RegexOptions.IgnoreCase)] private static partial Regex KmhRegex();
     [GeneratedRegex(@"(\d+(?:\.\d+)?)\s?m(?![a-zA-Z/])")] private static partial Regex MeterUnitRegex();
     [GeneratedRegex(@"(\d+(?:\.\d+)?)\s?s(?![a-zA-Z])")] private static partial Regex SecondUnitRegex();

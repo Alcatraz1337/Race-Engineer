@@ -55,6 +55,7 @@ public sealed class EngineerSession
     private readonly Func<DateTime> _clock;
     private readonly Lock _strategyLock = new();
     private bool _idleDebriefFired;
+    private float? _lastLapSeconds;
     private readonly Lock _stateLock = new();
     private OverlayState _state = new();
     private TrackLocator? _locator;
@@ -104,7 +105,7 @@ public sealed class EngineerSession
     /// <summary>Automatic debriefs in flight (session end, idle); awaited by tests and the CLI.</summary>
     public List<Task> PendingDebriefs { get; } = [];
 
-    /// <summary>Race length in laps, for pit-window calls; cleared when the combo changes.</summary>
+    /// <summary>Race length in laps, for pit-window calls; cleared when the combo changes after it was used for a lap.</summary>
     public int? RaceLaps
     {
         get { lock (_strategyLock) return _strategist.RaceLaps; }
@@ -190,7 +191,8 @@ public sealed class EngineerSession
         if (sessionEnded is not null)
         {
             var combo = previousCombo ?? f.Combo;
-            Track(Task.Run(() => PublishDebriefAsync(sessionEnded, combo)));
+            // Shown and saved, but not spoken: the driver is already in the next session.
+            Track(Task.Run(() => PublishDebriefAsync(sessionEnded, combo, speak: false)));
         }
 
         if (_laps.Add(f) is { } lap)
@@ -241,6 +243,7 @@ public sealed class EngineerSession
     private void OnLap(CompletedLap lap)
     {
         LapCompleted?.Invoke(lap);
+        _lastLapSeconds = lap.Trace.LapTime;
         Log.Info($"Lap {lap.Trace.LapNumber} {lap.Trace.LapTime:F3}s {lap.Kind} len {lap.Trace.Length:F0}m problems [{string.Join(",", lap.Problems)}]");
 
         LapReport? report;
@@ -321,9 +324,15 @@ public sealed class EngineerSession
         foreach (var w in calls.Warnings)
             Scheduler.Enqueue(new Utterance(w, SpeechPriority.Warning, "strategy:" + w, _clock(), TimeSpan.FromMinutes(3)));
         if (calls.StrategyCall is { } call)
-            EnqueueStrategy(call, "strategy", TimeSpan.FromMinutes(3));
+        {
+            var pit = call.StartsWith("Box") || call.Contains("good to the end");
+            EnqueueStrategy(call, "strategy", pit ? TimeSpan.FromMinutes(3) : LapMaxAge());
+        }
         Update(s => s with { Strategy = snapshot, Debrief = null, DebriefSource = null });
     }
+
+    /// <summary>A call about a lap is stale once the next lap is over: last completed lap time, else 2 minutes.</summary>
+    private TimeSpan LapMaxAge() => TimeSpan.FromSeconds(_lastLapSeconds is > 0 ? _lastLapSeconds.Value : 120);
 
     private void EnqueueStrategy(string text, string kind, TimeSpan maxAge)
     {
@@ -337,7 +346,7 @@ public sealed class EngineerSession
     {
         string? text;
         lock (_strategyLock) text = _strategist.RadioCheck();
-        if (text is not null) EnqueueStrategy(text, "radio-check", TimeSpan.FromSeconds(20));
+        if (text is not null) EnqueueStrategy(text, "radio-check", LapMaxAge());
     }
 
     /// <summary>
@@ -362,7 +371,7 @@ public sealed class EngineerSession
         return debrief;
     }
 
-    private async Task<Debrief?> PublishDebriefAsync(JsonObject input, ComboKey? combo)
+    private async Task<Debrief?> PublishDebriefAsync(JsonObject input, ComboKey? combo, bool speak = true)
     {
         Debrief? debrief;
         try
@@ -378,7 +387,8 @@ public sealed class EngineerSession
 
         Log.Info($"Debrief ({debrief.Source}): {debrief.Text}");
         Update(s => s with { Debrief = debrief.Text, DebriefSource = debrief.Source });
-        Scheduler.Enqueue(new Utterance(debrief.Text, SpeechPriority.Strategy, "debrief", _clock(), TimeSpan.FromMinutes(10), ParkedOnly: true));
+        if (speak)
+            Scheduler.Enqueue(new Utterance(debrief.Text, SpeechPriority.Strategy, "debrief", _clock(), TimeSpan.FromMinutes(10), ParkedOnly: true));
         WriteDebrief(debrief, combo);
         DebriefReady?.Invoke(debrief);
         return debrief;

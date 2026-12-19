@@ -40,6 +40,16 @@ public class SpeechTextTests
     public void Number_words(long n, string expected) => Assert.Equal(expected, NumberWords.Integer(n));
 
     [Fact]
+    public void For_speech_reads_positions_as_words()
+    {
+        var text = SpeechText.ForSpeech("P4, fuel for 11 laps");
+        Assert.Contains("P four", text);
+        Assert.Contains("eleven", text);
+        Assert.Equal("Lost P four at turn three", SpeechText.ForSpeech("Lost P4 at T3"));
+        Assert.Equal("Up to P twelve.", SpeechText.ForSpeech("Up to P12."));
+    }
+
+    [Fact]
     public void For_speech_reads_english()
     {
         Assert.Equal("one forty-eight point three, four tenths off your best. Lost it into turn four, braked fifteen metres early.",

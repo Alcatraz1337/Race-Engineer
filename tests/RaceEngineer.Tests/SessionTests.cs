@@ -373,6 +373,52 @@ public class SessionTests
     }
 
     [Fact]
+    public async Task Race_clock_reset_debrief_is_shown_not_spoken()
+    {
+        var (session, clock, _, debriefs) = NewSession();
+        var spoken = new List<Utterance>();
+        session.Scheduler.Spoken += u => { lock (spoken) spoken.Add(u); };
+        Feed(session, Laps(5, extras: new SimExtras(RaceTimeStart: 0f)));
+        Feed(session, Laps(2, extras: new SimExtras(RaceTimeStart: 0f)).Take(120));
+        await AllDebriefs(session);
+        Assert.Single(debriefs);
+        Assert.Equal(debriefs[0].Text, session.State.Debrief);
+        clock.Now = clock.Now.AddSeconds(5);
+        for (var i = 0; i < 20; i++) session.Tick();
+        lock (spoken) Assert.DoesNotContain(spoken, u => u.Kind == "debrief");
+
+        // An idle (Tick) debrief is still spoken once parked.
+        var (idle, idleClock, _, _) = NewSession();
+        var idleSpoken = new List<Utterance>();
+        idle.Scheduler.Spoken += u => { lock (idleSpoken) idleSpoken.Add(u); };
+        Feed(idle, Laps(5));
+        idleClock.Now = idleClock.Now.AddSeconds(121);
+        idle.Tick();
+        await AllDebriefs(idle);
+        for (var i = 0; i < 20; i++) idle.Tick();
+        lock (idleSpoken) Assert.Contains(idleSpoken, u => u.Kind == "debrief");
+    }
+
+    [Fact]
+    public void Strategy_calls_expire_after_a_lap_but_pit_calls_keep_three_minutes()
+    {
+        var (session, _, calls, _) = NewSession();
+        var lapTimes = new List<float>();
+        session.LapCompleted += l => lapTimes.Add(l.Trace.LapTime);
+        var frames = Laps(9, i => Enumerable.Range(0, Track.CornerCount).Select(_ => new Style(MinSpeedFactor: 1f - 0.015f * i)).ToArray());
+        Feed(session, frames);
+        var pace = calls.First(c => c.Text.StartsWith("Pace down"));
+        Assert.Contains(lapTimes, t => TimeSpan.FromSeconds(t) == pace.MaxAge);
+        Assert.True(pace.MaxAge < TimeSpan.FromMinutes(3));
+
+        var (box, _, boxCalls, _) = NewSession();
+        box.RaceLaps = 12;
+        Feed(box, Laps(6, fuelPerLap: 0.12f));
+        Assert.All(boxCalls.Where(c => c.Text.StartsWith("Box")), c => Assert.Equal(TimeSpan.FromMinutes(3), c.MaxAge));
+        Assert.Contains(boxCalls, c => c.Text.StartsWith("Box"));
+    }
+
+    [Fact]
     public void Radio_check_is_enqueued()
     {
         var (session, _, calls, _) = NewSession();
@@ -381,7 +427,7 @@ public class SessionTests
         Assert.True(session.Scheduler.PendingCount > 0);
         var check = Assert.Single(calls, c => c.Kind == "radio-check");
         Assert.Equal(SpeechPriority.Strategy, check.Priority);
-        Assert.Equal(TimeSpan.FromSeconds(20), check.MaxAge);
+        Assert.Equal(TimeSpan.FromSeconds(session.State.LastLapTime!.Value), check.MaxAge);
     }
 
     [Fact]

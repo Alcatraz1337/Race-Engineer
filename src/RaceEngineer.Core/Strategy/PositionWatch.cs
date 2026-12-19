@@ -80,7 +80,7 @@ public sealed class PositionWatch(StrategySettings s)
                 .OrderByDescending(k => k!.TimeDelta)
                 .FirstOrDefault();
             if (costly is not null) return $"Lost P{from} at T{costly.Number}, that cost you.";
-            if (lap.IsClean && cmp.Delta <= 0.5f) return $"P{to}, clean lap, he's just quicker.";
+            if (lap.IsClean && cmp.Delta <= 0.5f) return $"P{to}, clean lap, they're just quicker.";
         }
         return $"Down to P{to}.";
     }

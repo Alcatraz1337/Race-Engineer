@@ -43,9 +43,30 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     private bool? _pitGood;
     private int? _pitBoxLap;
     private int? _boxLap;
+    private bool _boxThisLapSaid;
+    private int? _raceLaps;
+    private bool _raceLapsUsed;
+    private const int BoxMovedEarlierLaps = 2;
 
-    /// <summary>Race length in laps; cleared on session reset.</summary>
-    public int? RaceLaps { get; set; }
+    /// <summary>
+    /// Race length in laps. Cleared on a combo change only if a lap was completed with it set (it was used);
+    /// setting it in the lobby and then starting a race in another car keeps it. Clearing it drops the box call state.
+    /// </summary>
+    public int? RaceLaps
+    {
+        get => _raceLaps;
+        set
+        {
+            _raceLaps = value;
+            if (value is null or <= 0)
+            {
+                _boxLap = _pitBoxLap = null;
+                _pitGood = null;
+                _boxThisLapSaid = false;
+                _raceLapsUsed = false;
+            }
+        }
+    }
     public float? FuelLapsRemaining => _monitor.FuelLapsRemaining;
     /// <summary>Clean laps added since the last <see cref="MarkDebriefed"/> or session reset.</summary>
     public int CleanLapsSinceDebrief => _cleanSinceDebrief;
@@ -66,7 +87,8 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (comboChanged || clockReset)
         {
             debrief = ResetSession();
-            if (comboChanged) RaceLaps = null; // race length clears when the combo changes, not on a clock reset
+            // Race length clears when the combo changes after it was used for a lap, not on a clock reset.
+            if (comboChanged && _raceLapsUsed) RaceLaps = null;
             _raceTime = null;
         }
         _combo = f.Combo;
@@ -87,6 +109,7 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         var positionLine = _position.OnLapCompleted(lap, report);
         var wetLine = _wet.OnLapCompleted(lap.Trace.LapNumber);
         if (stintLap.Clean) _cleanSinceDebrief++;
+        if (RaceLaps is > 0) _raceLapsUsed = true;
         if (_stint.Stint != _stintId) NewStint();
         if (!s.Enabled) return new LapCalls(warnings, null);
 
@@ -194,6 +217,7 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         _consistencySaid = _fuelProjectionSaid = _tyreProjectionSaid = false;
         _pitGood = null;
         _pitBoxLap = _boxLap = null;
+        _boxThisLapSaid = false;
         _carried = [];
     }
 
@@ -214,9 +238,13 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         {
             var call = Projections.PitWindow(projection, lap.Trace.LapNumber + 1, raceLaps);
             _boxLap = call?.BoxLap;
-            if (call is not null && PitCallChanged(call))
-                list.Add(new Candidate("pit", 0, PitText(call, lap.Trace.LapNumber + 1),
-                    () => { _pitGood = call.GoodToEnd; _pitBoxLap = call.BoxLap; }));
+            if (call is not null && PitCallChanged(call, lap.Trace.LapNumber + 1))
+                list.Add(new Candidate("pit", 0, PitText(call, lap.Trace.LapNumber + 1), () =>
+                {
+                    _pitGood = call.GoodToEnd;
+                    _pitBoxLap = call.BoxLap;
+                    if (!call.GoodToEnd && call.BoxLap!.Value - (lap.Trace.LapNumber + 1) <= 0) _boxThisLapSaid = true;
+                }));
         }
         else
         {
@@ -238,14 +266,28 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         return list;
     }
 
-    private bool PitCallChanged(PitCall call) =>
-        call.GoodToEnd ? _pitGood != true : _pitGood != false || _pitBoxLap != call.BoxLap;
+    /// <summary>
+    /// A box call is spoken the first time in a stint, or when the box lap moves at least two laps earlier than the
+    /// last one spoken. A later box lap or ±1 jitter is not repeated, and "Box this lap" is said once per stint.
+    /// </summary>
+    private bool PitCallChanged(PitCall call, int lapsCompleted)
+    {
+        if (call.GoodToEnd) return _pitGood != true;
+        if (call.BoxLap!.Value - lapsCompleted <= 0 && _boxThisLapSaid) return false;
+        return _pitGood != false || _pitBoxLap is not { } last || call.BoxLap.Value <= last - BoxMovedEarlierLaps;
+    }
 
     private static string PitText(PitCall call, int lapsCompleted)
     {
-        if (call.GoodToEnd) return "Fuel and tyres good to the end.";
+        if (call.GoodToEnd)
+            return call.Reason switch
+            {
+                "fuel" => "Fuel's good to the end.",
+                "tyres" => "Tyres are good to the end.",
+                _ => "Fuel and tyres good to the end.",
+            };
         var n = call.BoxLap!.Value - lapsCompleted;
-        return $"{(n <= 0 ? "Box this lap" : $"Box in {n} laps")}, {call.Reason} won't make the end.";
+        return $"{(n <= 0 ? "Box this lap" : n == 1 ? "Box in 1 lap" : $"Box in {n} laps")}, {call.Reason} won't make the end.";
     }
 
     private static string FadeText(PaceReading pace, float slope)

@@ -336,6 +336,17 @@ public class ProjectionTests
     }
 
     [Fact]
+    public void Good_to_end_names_what_is_known()
+    {
+        Assert.Equal("fuel and tyres", Projections.PitWindow(Known(8, 13), 15, 20)!.Reason);
+        Assert.Equal("fuel", Projections.PitWindow(Known(8, null), 15, 20)!.Reason);
+        Assert.Equal("tyres", Projections.PitWindow(Known(null, 13), 15, 20)!.Reason);
+        // Tyres measured and not wearing at all: known, just no laps-to-limit.
+        var notWearing = new Projection(8, null, null, new TireQuad(0f, 0f, 0f, 0f));
+        Assert.Equal("fuel and tyres", Projections.PitWindow(notWearing, 15, 20)!.Reason);
+    }
+
+    [Fact]
     public void Box_lap_when_fuel_short()
     {
         var call = Projections.PitWindow(Known(6.5f, 13), 10, 20)!;
@@ -443,7 +454,7 @@ public class PositionWatchTests
         w.OnFrame(F(5000, 5), 3);
         var call = w.OnLapCompleted(StrategyTestData.Lap(1), Report(0.2f, (2, 0.1f), (3, 0.1f)));
         Assert.Contains("just quicker", call);
-        Assert.Equal("P5, clean lap, he's just quicker.", call);
+        Assert.Equal("P5, clean lap, they're just quicker.", call);
     }
 
     [Fact]
@@ -676,6 +687,70 @@ public class RaceStrategistTests
         Assert.Single(calls, c => c is not null && c.StartsWith("Box"));
     }
 
+    /// <summary>One lap with an explicit fuel level at the lap end and a fixed consumption.</summary>
+    private static LapCalls RunFuel(RaceStrategist r, int n, float fuelEnd, float perLap = 0.06f)
+    {
+        r.OnFrame(StrategyTestData.Frame(n * 100_000L, lap: n, fuel: fuelEnd, wear: 0.1f + 0.01f * n), null);
+        return r.OnLapCompleted(StrategyTestData.Lap(n, 90f, fuelStart: fuelEnd + perLap, fuelEnd: fuelEnd,
+            wear: 0.1f + 0.01f * n), null);
+    }
+
+    private static List<string> BoxCalls(RaceStrategist r, params float[] fuelEnds) =>
+        fuelEnds.Select((f, n) => RunFuel(r, n, f).StrategyCall).Where(c => c is not null && c.StartsWith("Box")).ToList()!;
+
+    [Fact]
+    public void Box_this_lap_not_repeated_every_lap()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        // Under a lap of fuel from the first lap, and the driver keeps going: the box lap slips later every lap.
+        var calls = BoxCalls(r, 0.04f, 0.01f, 0.01f, 0.01f, 0.01f, 0.01f);
+        Assert.Equal(["Box this lap, fuel won't make the end."], calls);
+    }
+
+    [Fact]
+    public void Box_lap_jitter_not_reannounced()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        // Box lap 11, then 10 (one earlier), then 12 (later): only the first is spoken.
+        var calls = BoxCalls(r, 0.60f, 0.50f, 0.54f);
+        Assert.Equal(["Box in 10 laps, fuel won't make the end."], calls);
+        Assert.Equal(12, r.Snapshot()!.BoxLap); // the overlay still follows
+    }
+
+    [Fact]
+    public void Box_lap_two_earlier_is_reannounced()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        var calls = BoxCalls(r, 0.60f, 0.44f);
+        Assert.Equal(["Box in 10 laps, fuel won't make the end.", "Box in 7 laps, fuel won't make the end."], calls);
+    }
+
+    [Fact]
+    public void Box_in_one_lap_is_singular()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        Assert.Equal("Box in 1 lap, fuel won't make the end.", RunFuel(r, 0, 0.07f).StrategyCall);
+    }
+
+    [Fact]
+    public void Clearing_race_laps_clears_the_box_lap()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        RunFuel(r, 0, 0.60f);
+        Assert.NotNull(r.Snapshot()!.BoxLap);
+        r.RaceLaps = null;
+        Assert.Null(r.Snapshot()!.BoxLap);
+    }
+
+    [Fact]
+    public void Good_to_end_with_unknown_tyres_only_claims_fuel()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 5 };
+        r.OnFrame(StrategyTestData.Frame(0, fuel: 0.44f), null);
+        var call = r.OnLapCompleted(StrategyTestData.Lap(0, 90f, fuelStart: 0.5f, fuelEnd: 0.44f), null);
+        Assert.Equal("Fuel's good to the end.", call.StrategyCall);
+    }
+
     [Fact]
     public void Box_this_lap_when_zero_laps_to_box()
     {
@@ -767,6 +842,19 @@ public class RaceStrategistTests
         Assert.Equal(20, r.RaceLaps);
         Assert.Equal(0, r.CleanLapsSinceDebrief);
         Assert.Equal(0, r.BuildDebriefInput()["laps"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void Race_laps_set_in_lobby_survive_first_combo_change()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        r.OnFrame(StrategyTestData.Frame(0, track: 1), null);   // lobby / menu frames, no lap run
+        r.OnFrame(StrategyTestData.Frame(16, track: 2), null);  // the race starts in another car/track
+        Assert.Equal(20, r.RaceLaps);
+        // Once a lap has been completed under it, the next combo change does clear it.
+        Run(r, 0, track: 2);
+        r.OnFrame(StrategyTestData.Frame(500_000, track: 3), null);
+        Assert.Null(r.RaceLaps);
     }
 
     [Fact]

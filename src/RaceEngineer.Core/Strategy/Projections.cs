@@ -4,7 +4,8 @@ namespace RaceEngineer.Core.Strategy;
 public sealed record Projection(float? FuelLaps, int? WorstTyre /*0 FL,1 FR,2 RL,3 RR*/, float? TyreLapsToLimit, TireQuad? WearPerLap);
 
 /// <summary>Whether the car can reach the flag, or when to box and why.</summary>
-public sealed record PitCall(bool GoodToEnd, int? BoxLap, string? Reason /*"fuel" | "tyres" | "fuel and tyres"*/);
+/// <remarks><c>Reason</c> is "fuel", "tyres" or "fuel and tyres": what is short, or (when good to the end) what is known to be fine.</remarks>
+public sealed record PitCall(bool GoodToEnd, int? BoxLap, string? Reason);
 
 public static class Projections
 {
@@ -45,7 +46,13 @@ public static class Projections
         var toGo = raceLaps - lapsCompleted;
         var fuelShort = p.FuelLaps is { } f && f < toGo;
         var tyresShort = p.TyreLapsToLimit is { } t && t < toGo;
-        if (!fuelShort && !tyresShort) return new PitCall(true, null, null);
+        if (!fuelShort && !tyresShort)
+        {
+            // Only claim what has actually been measured; tyres that measurably don't wear count as known.
+            var fuelKnown = p.FuelLaps is not null;
+            var tyresKnown = p.TyreLapsToLimit is not null || p.WearPerLap is not null;
+            return new PitCall(true, null, fuelKnown && tyresKnown ? "fuel and tyres" : fuelKnown ? "fuel" : "tyres");
+        }
 
         var limiting = MathF.Min(fuelShort ? p.FuelLaps!.Value : float.MaxValue,
             tyresShort ? p.TyreLapsToLimit!.Value : float.MaxValue);
