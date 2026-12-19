@@ -176,6 +176,38 @@ The frequency setting doesn't depend on B. Under A it maps directly onto the rad
 frequent = up to 2 strategy calls a lap and the consistency call allowed more often; less frequent = pit window and
 position only; silent = no live strategy calls). It could ship with A on its own if wanted.
 
+## Round 2 (after the first real race, 2026-12-19)
+
+In a 15-lap race the strategist only ever said position changes, and the race length the driver set had been cleared
+by an earlier session in another car, silently. Replaying the race with the race length kept gives "Box in 9 laps,
+tyres won't make the end." on lap 2 (the driver pitted on lap 9). Changes:
+
+1. **Race length you can trust.** `RaceLaps` stays set until the driver changes it: a car, track or class change
+   no longer clears it (this replaces R13/R23). Setting it is confirmed on the radio ("Race length 15 laps.") and
+   it is shown on the overlay strategy row ("lap 4/15").
+2. **Race-start hotkey** (`Strategy.RaceStartHotkey`, default `Ctrl+Shift+F12`; Settings field, `NeedsWindowRebuild`).
+   Pressing it marks the race start: the race lap count restarts from 0 at the next line crossing, the strategist
+   starts a new session (the old one's debrief is shown and saved, not spoken), and the radio confirms
+   ("Race start, 15 laps." or "Race start, race length not set."). Pit-window maths counts laps since this mark
+   when one exists, else since the session start. It doubles as a reset when the lap count is off.
+3. **Calls during the lap.** The strategist checks every ~5 s of racing frames and queues these, spoken on the next
+   safe straight like every call:
+   - tyre wear thresholds: worst tyre (or axle) crossing 50%, then 70% ("Rears at 50 percent."), once each per stint;
+     at `TyreLimit` a warning;
+   - sustained heat: an axle's mean temperature above `TyreHot` for 20 s of a lap ("Fronts running hot.");
+     once per stint until it cools;
+   - fuel thresholds: 5 laps and 2 laps left (once each per stint) — complements the existing low-fuel warning;
+   - position: a change held `PositionHoldSeconds` is called mid-lap rather than at the line, under the rules in 4.
+   Mid-lap calls share the strategy budget: at most 2 strategy calls per lap (end-of-lap included).
+4. **Position calls take turns.** A change of 2 or more places is called at once. Single-place changes are summed
+   and called at most every 2 laps ("Up 1, P5."). Pit, tyre, fuel and heat calls always outrank position.
+5. **Coach calls setting** (`Coach.Mode`: `on` (default) | `big` | `off`; Settings field and tray submenu).
+   `big` speaks a coach call only when the top corner loss is at least `Coach.BigLossSeconds` (default 0.5 s), and
+   always for a new personal best. `off` speaks no coach calls (analysis, overlay and personal bests unchanged).
+6. **Plural fix:** "fuel for 1 laps" → "fuel for 1 lap" in the radio check and everywhere a lap count is spoken.
+
+Not in this round: the AI model returning empty replies (a configuration issue, investigated separately).
+
 ## Structure (for the builder)
 
 - **Forza:** extend `ForzaPacket`/`ForzaPacketParser` with the fields above. `ForzaFrameMapper` maps them.
