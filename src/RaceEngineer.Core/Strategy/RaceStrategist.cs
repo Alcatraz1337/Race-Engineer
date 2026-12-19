@@ -142,6 +142,9 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
                 _liveDue.Add((0, call.Text, call.Key));
             }
         }
+        // A big position move is a rank-1 candidate; recomputed each frame so a stale or dropped one never lingers.
+        _liveDue.RemoveAll(d => d.Key == "position");
+        if (_position.TakeImmediate() is { } moved) _liveDue.Add((1, moved, "position"));
         var strategyCall = TakeLiveCall();
         return debrief is null && warnings is null && strategyCall is null ? NoCalls : new FrameCalls(debrief, warnings ?? [], strategyCall);
     }
@@ -155,7 +158,8 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (_callsThisLap >= MaxStrategyCallsPerLap || _liveDue.Count == 0) return null;
         var best = _liveDue.MinBy(c => c.Rank);
         _liveDue.Remove(best);
-        _live.MarkSpoken(best.Key);
+        if (best.Key == "position") _position.MarkAnnounced();
+        else _live.MarkSpoken(best.Key);
         _liveDue.RemoveAll(d => _live.IsSpoken(d.Key)); // a lower threshold of the same kind is now moot
         _callsThisLap++;
         return best.Text;
@@ -183,7 +187,7 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (!s.Enabled) return new LapCalls(warnings, null);
 
         var fresh = new List<Candidate>();
-        if (positionLine is not null) fresh.Add(new Candidate("position", 1, positionLine, () => { }));
+        if (positionLine is not null) fresh.Add(new Candidate("position", 1, positionLine, _position.MarkAnnounced));
         if (wetLine is not null) fresh.Add(new Candidate("wet", 2, wetLine, () => { }));
         if (stintLap.Clean && !stintLap.PitLap) fresh.AddRange(PaceAndProjectionCandidates(lap));
 

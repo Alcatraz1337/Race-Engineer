@@ -9,6 +9,9 @@ public sealed record PositionChange(int LapNumber, int From, int To, int? Corner
 /// <summary>
 /// Tracks race position from frames. A new position only counts once it has held for
 /// <see cref="StrategySettings.PositionHoldSeconds"/>, so brief swaps in a corner are ignored.
+/// Calls take turns: a move of 2+ places is offered at once (<see cref="TakeImmediate"/>), smaller net moves wait until
+/// 2 laps have completed since the last position call. A position counts as announced only once
+/// <see cref="MarkAnnounced"/> is called, so a call dropped unspoken is offered again with fresh numbers.
 /// Never says anything about rivals or gaps.
 /// </summary>
 public sealed class PositionWatch(StrategySettings s)
@@ -18,9 +21,12 @@ public sealed class PositionWatch(StrategySettings s)
     private int? _raw;
     private long _rawSinceMs;
     private int? _rawCorner;
+    private int _lapsSinceCall;
 
     /// <summary>Settled position.</summary>
     public int? Position { get; private set; }
+    /// <summary>The last position spoken (or the first settled one, until something is said).</summary>
+    public int? Announced { get; private set; }
     /// <summary>First settled position of the session.</summary>
     public int? StartPosition { get; private set; }
     /// <summary>Every settled change this session.</summary>
@@ -32,7 +38,7 @@ public sealed class PositionWatch(StrategySettings s)
 
         if (Position is null)
         {
-            Position = StartPosition = _raw = pos;
+            Position = StartPosition = Announced = _raw = pos;
             _rawSinceMs = f.TimestampMs;
             return;
         }
@@ -52,15 +58,36 @@ public sealed class PositionWatch(StrategySettings s)
         Position = pos;
     }
 
-    /// <summary>One line about this lap's net position change, or null when there is nothing to say.</summary>
+    /// <summary>
+    /// A line for a settled move of 2+ places since the last position call, or null. Does not change
+    /// <see cref="Announced"/>: call <see cref="MarkAnnounced"/> when the line is actually spoken.
+    /// </summary>
+    public string? TakeImmediate()
+    {
+        if (Position is not { } now || Announced is not { } was) return null;
+        var net = was - now; // positive = places gained
+        if (Math.Abs(net) < 2) return null;
+        return net > 0 ? $"Up {net}, P{now}." : $"Down {-net}, P{now}.";
+    }
+
+    /// <summary>The current position has been spoken: the next call counts from here, after 2 more laps.</summary>
+    public void MarkAnnounced()
+    {
+        Announced = Position;
+        _lapsSinceCall = 0;
+    }
+
+    /// <summary>
+    /// One line about the net change since <see cref="Announced"/>, or null when there is nothing to say or fewer than
+    /// 2 laps have completed since the last position call (the standing-start line is always allowed). Does not change
+    /// <see cref="Announced"/>: call <see cref="MarkAnnounced"/> when the line is actually spoken.
+    /// </summary>
     public string? OnLapCompleted(CompletedLap lap, LapReport? report)
     {
         var changes = _lap.ToArray();
         _lap.Clear();
-        if (Position is not { } now) return null;
-
-        int from = changes.Length > 0 ? changes[0].From : now;
-        int to = changes.Length > 0 ? changes[^1].To : now;
+        _lapsSinceCall++;
+        if (Position is not { } to || Announced is not { } from) return null;
         int net = from - to; // positive = places gained
 
         if (lap.Kind == LapKind.StandingStart)
@@ -68,8 +95,8 @@ public sealed class PositionWatch(StrategySettings s)
                 : net < 0 ? $"P{to} after lap one, lost {-net}."
                 : $"P{to} after lap one.";
 
-        if (net > 0) return net >= 2 ? $"Up {net}, P{to}." : $"Up to P{to}.";
-        if (net == 0) return null;
+        if (net == 0 || _lapsSinceCall < 2) return null;
+        if (net > 0) return $"Up {net}, P{to}.";
 
         var cmp = report?.VsPrevious;
         if (cmp is not null)
@@ -82,14 +109,15 @@ public sealed class PositionWatch(StrategySettings s)
             if (costly is not null) return $"Lost P{from} at T{costly.Number}, that cost you.";
             if (lap.IsClean && cmp.Delta <= 0.5f) return $"P{to}, clean lap, they're just quicker.";
         }
-        return $"Down to P{to}.";
+        return $"Down {-net}, P{to}.";
     }
 
     public void Reset()
     {
         _history.Clear();
         _lap.Clear();
-        Position = StartPosition = _raw = _rawCorner = null;
+        Position = StartPosition = Announced = _raw = _rawCorner = null;
         _rawSinceMs = 0;
+        _lapsSinceCall = 0;
     }
 }
