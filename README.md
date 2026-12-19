@@ -50,7 +50,9 @@ HUD on/off, overlay interactive, race length, coach calls (on / big mistakes onl
 
 Every config key is editable there, grouped into General, AI coach, Voice, Overlay, HUD, Strategy, Analysis and Call
 timing. Values are checked as you type; Apply/Save writes only what you changed and restarts the engine (overlay and HUD
-are rebuilt when their look or hotkeys change). Hotkeys are recorded by clicking the box and pressing the combination.
+are rebuilt when their look or hotkeys change). The restart resets the race-start mark and the strategist's state (the
+race length is kept), so mid-race change the coach mode from the tray's **Coach calls** instead. Hotkeys are recorded by
+clicking the box and pressing the combination.
 
 **AI coach** works with any of three API formats:
 
@@ -83,13 +85,17 @@ calls per lap, mid-lap and end-of-lap combined (warnings are not capped):
   **Race length…** (laps; empty = unknown) and the strategist plans the stop for the laps still to go, also when you
   set it in the middle of a race.
 - **During the lap**: about every 5 s the strategist checks tyre wear (at each `TireWearWarnings` level, default 50 %
-  and 70 %), sustained heat (an axle above `Hud.TyreHot` for 20 s within a lap) and fuel (5 and 2 laps left) and calls
-  it right away instead of waiting for the line. A rewind never repeats a call.
+  and 70 %; levels at or above `TyreLimit` are left to the limit warning), sustained heat (an axle above `Hud.TyreHot`
+  for 20 s within a lap) and fuel (5 and 2 laps left; a level at or below `FuelLapsWarning` is left to the lap-end
+  warning, so by default only the 5-lap call) and calls it right away instead of waiting for the line. With a race
+  length set the fuel call is only made when the fuel won't last (`Fuel for 4 laps, 5 to go.`). A rewind never
+  repeats a call.
 - **Position**: gains and losses, once they have held for `PositionHoldSeconds`, with the likely cause. A move of two
   or more places is called as soon as it is stable; single places take turns, at most one every 2 laps, so a
   side-by-side fight isn't called every swap.
 - **Race start** (`Ctrl+Shift+F12`, `Strategy.RaceStartHotkey`): marks the start so the overlay can show `lap 4/15`
-  and the race length is counted from there. Pressed while already driving, the lap in progress isn't counted.
+  and the race length is counted from there. Pressed while already driving, the lap in progress isn't counted. A
+  race restart (the race clock resets after race laps were counted) starts the count again from the grid lap.
   **Race length…** in the tray (laps; 0 = unknown) is confirmed on the radio and survives a settings reload.
 - **Wet track**: puddles on a corner, repeated every `WetRepeatLaps` laps.
 - **Radio check** (`Ctrl+Shift+F11`, `Strategy.RadioCheckHotkey`): an on-demand status line. It doesn't count towards

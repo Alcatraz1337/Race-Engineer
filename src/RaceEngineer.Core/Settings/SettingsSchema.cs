@@ -189,7 +189,7 @@ public static class SettingsSchema
                 F("Strategy.TireWearWarnings", "Tyre wear warnings at", FieldKind.NumberList, "Comma-separated, 0 = new, 1 = gone. E.g. 0.5, 0.7") with { Min = 0, Max = 1 },
             ]),
             new("Race strategist", [
-                F("Strategy.Enabled", "Race strategist", FieldKind.Toggle, "Live strategy calls, radio check, session debrief and the overlay strategy row. Fuel and tyre warnings stay on."),
+                F("Strategy.Enabled", "Race strategist", FieldKind.Toggle, "Live strategy calls, radio check, session debrief and the overlay strategy row. Only the lap-end low-fuel warning stays on."),
                 F("Strategy.PaceFadeSecondsPerLap", "Pace fade call at", FieldKind.Number) with { Min = 0.05, Max = 2, Unit = "s/lap" },
                 F("Strategy.PaceMinLaps", "Laps needed for a pace trend", FieldKind.Integer) with { Min = 3, Max = 20, Unit = "laps" },
                 F("Strategy.ConsistencyWindowSeconds", "Consistent when laps within", FieldKind.Number) with { Min = 0.05, Max = 2, Unit = "s" },

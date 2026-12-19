@@ -87,6 +87,25 @@ public class ConfigTests
     }
 
     [Fact]
+    public void Load_migrates_old_default_wear_warnings()
+    {
+        var path = TempPath();
+        new EngineerConfig { Strategy = new RaceEngineer.Core.Strategy.StrategySettings { TireWearWarnings = [0.7f, 0.85f] } }.Save(path);
+        Assert.Equal([0.5f, 0.7f], EngineerConfig.Load(path).Strategy.TireWearWarnings);
+        Assert.Equal([0.5f, 0.7f], EngineerConfig.Load(path).Strategy.TireWearWarnings); // saved
+        File.Delete(path);
+    }
+
+    [Fact]
+    public void Load_keeps_custom_wear_warnings()
+    {
+        var path = TempPath();
+        new EngineerConfig { Strategy = new RaceEngineer.Core.Strategy.StrategySettings { TireWearWarnings = [0.7f, 0.8f] } }.Save(path);
+        Assert.Equal([0.7f, 0.8f], EngineerConfig.Load(path).Strategy.TireWearWarnings);
+        File.Delete(path);
+    }
+
+    [Fact]
     public void Radio_settings_default_on()
     {
         var s = new SpeechSettings();

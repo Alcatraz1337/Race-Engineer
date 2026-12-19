@@ -125,6 +125,12 @@ public sealed record EngineerConfig
             config = config with { Scheduler = config.Scheduler with { SecondsPerChar = 0.07f } };
             config.Save(path);
         }
+        // [0.7, 0.85] was the old default; the second level now equals the tyre limit, so move to the new default.
+        if (config.Strategy.TireWearWarnings is [0.7f, 0.85f])
+        {
+            config = config with { Strategy = config.Strategy with { TireWearWarnings = [0.5f, 0.7f] } };
+            config.Save(path);
+        }
         return config;
     }
 
