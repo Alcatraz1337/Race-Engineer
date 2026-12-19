@@ -40,6 +40,24 @@ public sealed record OverlaySettings
     public string InteractHotkey { get; init; } = "Ctrl+Shift+F10";
 }
 
+/// <summary>Live gauges strip (G meter, shift lights, speed, inputs, tyres, suspension).</summary>
+public sealed record HudSettings
+{
+    public bool Enabled { get; init; } = true;
+    /// <summary>Screen position; null = centered near the bottom of the primary screen.</summary>
+    public double? Left { get; init; }
+    public double? Top { get; init; }
+    public double Opacity { get; init; } = 0.92;
+    public double Scale { get; init; } = 1.0;
+    /// <summary>Shift lights flash blue from this fraction of the tach maximum. FM8's limiter is ~0.955.</summary>
+    public double ShiftAt { get; init; } = 0.93;
+    /// <summary>How much input history the trace shows.</summary>
+    public double TraceSeconds { get; init; } = 6;
+    /// <summary>Tyre colour bands, °C: below Cold = blue, Cold–Hot = green, above Hot amber then red (+15).</summary>
+    public double TyreCold { get; init; } = 65;
+    public double TyreHot { get; init; } = 105;
+}
+
 public sealed record EngineerConfig
 {
     public int UdpPort { get; init; } = 5300;
@@ -52,6 +70,7 @@ public sealed record EngineerConfig
     public string? AiApiKeyProtected { get; init; }
     public SpeechSettings Speech { get; init; } = new();
     public OverlaySettings Overlay { get; init; } = new();
+    public HudSettings Hud { get; init; } = new();
     public StrategySettings Strategy { get; init; } = new();
     public AnalysisSettings Analysis { get; init; } = new();
     public SchedulerSettings Scheduler { get; init; } = new();

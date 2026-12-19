@@ -21,5 +21,8 @@ public class ForzaPacketWriterTests
         Assert.Equal(42, f.TrackId);
         Assert.Equal(src.LapNumber, f.LapNumber);
         Assert.Equal(src.CurrentLapTime!.Value, f.CurrentLapTime!.Value, 3);
+        Assert.Equal(src.EngineMaxRpm, f.EngineMaxRpm);
+        Assert.Equal(src.LocalAcceleration, f.LocalAcceleration);
+        Assert.Equal(src.Suspension, f.Suspension);
     }
 }

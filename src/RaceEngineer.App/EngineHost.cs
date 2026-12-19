@@ -24,6 +24,7 @@ public sealed class EngineHost : IDisposable
     public EngineerSession? Session { get; private set; }
 
     public event Action<OverlayState>? StateChanged;
+    public event Action<TelemetryFrame>? FrameReceived;
 
     public void Start()
     {
@@ -38,6 +39,7 @@ public sealed class EngineHost : IDisposable
 
         Session = new EngineerSession(source, _store, coach, _speaker, Config);
         Session.StateChanged += s => StateChanged?.Invoke(s);
+        Session.FrameReceived += f => FrameReceived?.Invoke(f);
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         var session = Session;

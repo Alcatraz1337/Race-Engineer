@@ -199,6 +199,33 @@ public sealed class SyntheticTrack
         return new Profile(v.Select(x => x * 3.6f).ToArray(), throttle, brake, time, brakeStarts.ToArray());
     }
 
+    private readonly record struct Live(float Steer, int Gear, float Rpm, Vector3 Accel, TireQuad Suspension, TireQuad TireTemp);
+
+    /// <summary>Plausible steer/gear/rpm/g/suspension/tyre values for the live gauges. Display only, not physics.</summary>
+    private Live Dynamics(float s, float speedKmh, float longAccel, float t)
+    {
+        var seg = Segments[_segmentAt[Math.Clamp((int)(s / Ds), 0, _segmentAt.Count - 1)]];
+        var v = speedKmh / 3.6f;
+        // Positive AngleDeg turns the heading counter-clockwise in X/Z; call that a right-hander (Forza: steer > 0 ⇔ accel X > 0).
+        var turn = seg.IsArc ? MathF.Sign(seg.AngleDeg) : 0f;
+        var lat = seg.IsArc ? turn * v * v / seg.Radius : 0f;
+        var steer = seg.IsArc ? Math.Clamp(turn * 18f / seg.Radius + 0.03f * MathF.Sin(t * 9f), -1f, 1f) : 0.02f * MathF.Sin(t * 1.7f);
+        // Six gears over ~45 km/h bands; rpm climbs from ~5600 to ~9600 in each.
+        // Upshift a touch late so the shift lights get to flash.
+        var gear = Math.Clamp(1 + (int)((speedKmh - 22f) / 45f), 1, 6);
+        var band = Math.Clamp((speedKmh - 20f - (gear - 1) * 45f) / 45f, 0f, 1.08f);
+        var rpm = gear == 1 && speedKmh < 20 ? 3000 + speedKmh * 130 : 5600 + band * 3700;
+        var g = 9.81f;
+        var latG = lat / g;
+        var lonG = longAccel / g;
+        float Susp(float side, float axle) => Math.Clamp(0.45f + side * latG * 0.16f - axle * lonG * 0.14f + 0.03f * MathF.Sin(t * 23f + side + axle), 0f, 1f);
+        var load = MathF.Abs(latG);
+        float Temp(float baseC, float side) => baseC + 6f * MathF.Sin(t * 0.05f) + 9f * load * (1 + 0.4f * side * MathF.Sign(latG));
+        return new Live(steer, gear, MathF.Min(rpm, 9600f), new Vector3(lat, 0, longAccel),
+            new TireQuad(Susp(1, 1), Susp(-1, 1), Susp(1, -1), Susp(-1, -1)),
+            new TireQuad(Temp(84, 1), Temp(84, -1), Temp(79, 1), Temp(79, -1)));
+    }
+
     private bool IsLiftAhead(int i, bool[] isLift)
     {
         // Within 150 m ahead, is the next corner a lift corner?
@@ -239,19 +266,24 @@ public sealed class SyntheticTrack
                 var k = (t - p.Time[i]) / (p.Time[i + 1] - p.Time[i]);
                 var s = (i + k) * Ds;
                 var frac = s / Length;
+                var speed = p.Speed[i] + (p.Speed[i + 1] - p.Speed[i]) * k;
+                var live = Dynamics(s, speed, (p.Speed[i + 1] - p.Speed[i]) / 3.6f / (p.Time[i + 1] - p.Time[i]), t);
                 yield return new TelemetryFrame
                 {
                     Game = "sim",
                     TimestampMs = ts,
                     LapDistance = s * (1 + lateralOffset * 0.0005f),
                     Position = PositionAt(s, lateralOffset),
-                    SpeedKmh = p.Speed[i] + (p.Speed[i + 1] - p.Speed[i]) * k,
+                    SpeedKmh = speed,
                     Throttle = p.Throttle[i],
                     Brake = p.Brake[i],
-                    Steer = 0,
-                    Gear = 4,
-                    Rpm = 7000,
-                    TireTempC = new TireQuad(85, 85, 80, 80),
+                    Steer = live.Steer,
+                    Gear = live.Gear,
+                    Rpm = live.Rpm,
+                    EngineMaxRpm = 10000,
+                    LocalAcceleration = live.Accel,
+                    Suspension = live.Suspension,
+                    TireTempC = live.TireTemp,
                     TireWear = new TireQuad(wear + wearPerLap * frac, wear + wearPerLap * frac, wear, wear),
                     Fuel = fuel - fuelPerLap * frac,
                     LapNumber = firstLapNumber + li,

@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Windows;
+using RaceEngineer.App.Hud;
 using RaceEngineer.Core;
 using RaceEngineer.Core.Recording;
 using RaceEngineer.Speech;
@@ -30,6 +31,8 @@ public partial class App : Application
     private Mutex? _single;
     private EngineHost? _engine;
     private OverlayWindow? _overlay;
+    private HudWindow? _hud;
+    private Forms.ToolStripMenuItem? _hudItem;
     private Forms.NotifyIcon? _tray;
     private Forms.ToolStripMenuItem? _speechItem, _overlayItem;
 
@@ -70,8 +73,15 @@ public partial class App : Application
             Dispatcher.BeginInvoke(() => _tray?.ShowBalloonTip(6000, "RaceEngineer",
                 $"热键 {spec} 被其他程序占用。可在配置文件 Overlay 里改热键，或用托盘菜单操作浮层。", Forms.ToolTipIcon.Warning));
         };
+        _overlay.ToggleHotkeyPressed += ToggleAllOverlays;
+        _overlay.InteractHotkeyPressed += ToggleInteractive;
         _engine.StateChanged += s => Dispatcher.BeginInvoke(() => _overlay.Apply(s));
         if (config.Overlay.Enabled) _overlay.Show();
+
+        _hud = new HudWindow(config.Hud);
+        _hud.Moved += (x, y) => _engine.SaveConfig(c => c with { Hud = c.Hud with { Left = x, Top = y } });
+        _engine.FrameReceived += _hud.Feed.Push; // thread-safe; the HUD drains it once per rendered frame
+        if (config.Hud.Enabled) _hud.Show();
 
         BuildTray();
         _engine.Start();
@@ -119,11 +129,9 @@ public partial class App : Application
         _overlayItem = new Forms.ToolStripMenuItem("屏幕浮层", null, (_, _) => ToggleOverlay()) { Checked = _engine.Config.Overlay.Enabled };
         menu.Items.Add(_speechItem);
         menu.Items.Add(_overlayItem);
-        menu.Items.Add(new Forms.ToolStripMenuItem("浮层可操作（拖动/删除个人最佳）", null, (_, _) =>
-        {
-            if (!_overlay!.IsVisible) _overlay.Show();
-            _overlay.SetInteractive(!_overlay.IsInteractive);
-        }));
+        _hudItem = new Forms.ToolStripMenuItem("仪表 HUD", null, (_, _) => ToggleHud()) { Checked = _engine.Config.Hud.Enabled };
+        menu.Items.Add(_hudItem);
+        menu.Items.Add(new Forms.ToolStripMenuItem("浮层可操作（拖动/删除个人最佳）", null, (_, _) => ToggleInteractive()));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("设置 AI key…", null, (_, _) => SetApiKey());
         menu.Items.Add("打开配置文件", null, (_, _) => Open("notepad.exe", AppPaths.Config));
@@ -153,6 +161,37 @@ public partial class App : Application
         _overlay!.ToggleVisible();
         _overlayItem!.Checked = _overlay.IsVisible;
         _engine!.SaveConfig(c => c with { Overlay = c.Overlay with { Enabled = _overlay.IsVisible } });
+    }
+
+    private void ToggleHud()
+    {
+        if (_hud!.IsVisible) _hud.Hide();
+        else _hud.Show();
+        _hudItem!.Checked = _hud.IsVisible;
+        _engine!.SaveConfig(c => c with { Hud = c.Hud with { Enabled = _hud.IsVisible } });
+    }
+
+    /// <summary>Hotkey: hide everything for now, or bring back whatever is enabled in the tray menu. Not saved.</summary>
+    private void ToggleAllOverlays()
+    {
+        if (_overlay!.IsVisible || _hud!.IsVisible)
+        {
+            _overlay.Hide();
+            _hud!.Hide();
+            return;
+        }
+        var cfg = _engine!.Config;
+        if (cfg.Overlay.Enabled || !cfg.Hud.Enabled) _overlay.Show();
+        if (cfg.Hud.Enabled) _hud.Show();
+    }
+
+    /// <summary>Interactive mode applies to every visible overlay window so each can be dragged.</summary>
+    private void ToggleInteractive()
+    {
+        var on = !(_overlay!.IsInteractive || _hud!.IsInteractive);
+        if (on && !_overlay.IsVisible && !_hud!.IsVisible) ToggleAllOverlays();
+        if (_overlay.IsVisible || !on) _overlay.SetInteractive(on);
+        if (_hud!.IsVisible || !on) _hud.SetInteractive(on);
     }
 
     private void SetApiKey()

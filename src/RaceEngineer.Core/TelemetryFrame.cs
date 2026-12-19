@@ -38,6 +38,12 @@ public sealed record TelemetryFrame
     /// <summary>-1 reverse, 0 neutral, 1..n forward.</summary>
     public required int Gear { get; init; }
     public required float Rpm { get; init; }
+    /// <summary>Top of the tach. The rev limiter sits a few percent below it (FM8: ~95%).</summary>
+    public float? EngineMaxRpm { get; init; }
+    /// <summary>Car-local acceleration, m/s²: X right, Y up, Z forward. Display only.</summary>
+    public Vector3? LocalAcceleration { get; init; }
+    /// <summary>Normalized suspension travel per wheel: 0 = fully extended, 1 = fully compressed.</summary>
+    public TireQuad? Suspension { get; init; }
     public required TireQuad TireTempC { get; init; }
     /// <summary>0 = new, 1 = worn out.</summary>
     public TireQuad? TireWear { get; init; }

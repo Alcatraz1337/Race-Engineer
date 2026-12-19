@@ -8,7 +8,8 @@ public class ForzaPacketParserTests
     public void Parses_all_used_fields_from_fm8_packet()
     {
         var bytes = new ForzaPacketBuilder()
-            .Timestamp(123456).Rpm(7200f).Car(1234, 5, 812)
+            .Timestamp(123456).Rpm(7200f).MaxRpm(9000f).Car(1234, 5, 812)
+            .Acceleration(4.5f, -0.5f, -12f).Suspension(0.1f, 0.6f, 0.3f, 0.9f)
             .Position(1.5f, -2.5f, 3.25f).SpeedMps(50f)
             .TireTempsF(180f, 181f, 182f, 183f).Fuel(0.75f).Distance(1500f)
             .Laps(100.5f, 101.25f, 30f).LapNumber(3).RacePosition(4)
@@ -20,6 +21,9 @@ public class ForzaPacketParserTests
         Assert.True(p.IsRaceOn);
         Assert.Equal(123456u, p.TimestampMs);
         Assert.Equal(7200f, p.CurrentEngineRpm);
+        Assert.Equal(9000f, p.EngineMaxRpm);
+        Assert.Equal((4.5f, -0.5f, -12f), (p.AccelerationX, p.AccelerationY, p.AccelerationZ));
+        Assert.Equal((0.1f, 0.6f, 0.3f, 0.9f), (p.SuspensionFL, p.SuspensionFR, p.SuspensionRL, p.SuspensionRR));
         Assert.Equal(1234, p.CarOrdinal);
         Assert.Equal(5, p.CarClass);
         Assert.Equal(812, p.CarPerformanceIndex);

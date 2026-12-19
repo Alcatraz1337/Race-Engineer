@@ -5,7 +5,12 @@ public struct ForzaPacket
 {
     public bool IsRaceOn;
     public uint TimestampMs;
+    public float EngineMaxRpm;
     public float CurrentEngineRpm;
+    /// <summary>Car-local acceleration, m/s²: X right, Y up, Z forward.</summary>
+    public float AccelerationX, AccelerationY, AccelerationZ;
+    /// <summary>0 = fully extended, 1 = fully compressed.</summary>
+    public float SuspensionFL, SuspensionFR, SuspensionRL, SuspensionRR;
     public int CarOrdinal;
     public int CarClass;
     public int CarPerformanceIndex;

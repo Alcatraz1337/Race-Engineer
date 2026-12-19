@@ -16,6 +16,9 @@ internal sealed class ForzaPacketBuilder
     public ForzaPacketBuilder IsRaceOn(bool on) => I32(0, on ? 1 : 0);
     public ForzaPacketBuilder Timestamp(uint ms) { BinaryPrimitives.WriteUInt32LittleEndian(_buf.AsSpan(4), ms); return this; }
     public ForzaPacketBuilder Rpm(float rpm) => F32(16, rpm);
+    public ForzaPacketBuilder MaxRpm(float rpm) => F32(8, rpm);
+    public ForzaPacketBuilder Acceleration(float x, float y, float z) => F32(20, x).F32(24, y).F32(28, z);
+    public ForzaPacketBuilder Suspension(float fl, float fr, float rl, float rr) => F32(68, fl).F32(72, fr).F32(76, rl).F32(80, rr);
     public ForzaPacketBuilder Car(int ordinal, int carClass, int pi) => I32(212, ordinal).I32(216, carClass).I32(220, pi);
     public ForzaPacketBuilder Position(float x, float y, float z) => F32(232, x).F32(236, y).F32(240, z);
     public ForzaPacketBuilder SpeedMps(float v) => F32(244, v);

@@ -18,7 +18,15 @@ public static class ForzaPacketParser
 
         p.IsRaceOn = I32(b, 0) != 0;
         p.TimestampMs = BinaryPrimitives.ReadUInt32LittleEndian(b[4..]);
+        p.EngineMaxRpm = F32(b, 8);
         p.CurrentEngineRpm = F32(b, 16);
+        p.AccelerationX = F32(b, 20);
+        p.AccelerationY = F32(b, 24);
+        p.AccelerationZ = F32(b, 28);
+        p.SuspensionFL = F32(b, 68);
+        p.SuspensionFR = F32(b, 72);
+        p.SuspensionRL = F32(b, 76);
+        p.SuspensionRR = F32(b, 80);
         p.CarOrdinal = I32(b, 212);
         p.CarClass = I32(b, 216);
         p.CarPerformanceIndex = I32(b, 220);

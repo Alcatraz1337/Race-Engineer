@@ -52,6 +52,8 @@ public sealed class EngineerSession
     public AnnouncementScheduler Scheduler { get; }
 
     public event Action<OverlayState>? StateChanged;
+    /// <summary>Every frame (~60 Hz), on the receive thread. For live gauges; keep handlers cheap.</summary>
+    public event Action<TelemetryFrame>? FrameReceived;
     public event Action<LapReport>? LapAnalyzed;
     public event Action<CompletedLap>? LapCompleted;
     public event Action<CoachAdvice, LapReport>? AdviceReady;
@@ -117,6 +119,7 @@ public sealed class EngineerSession
     public void OnFrame(TelemetryFrame f)
     {
         _lastFrameAt = DateTime.UtcNow;
+        FrameReceived?.Invoke(f);
         if (_currentCombo != f.Combo)
         {
             _currentCombo = f.Combo;

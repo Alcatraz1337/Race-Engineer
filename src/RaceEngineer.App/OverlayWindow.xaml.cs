@@ -33,6 +33,9 @@ public partial class OverlayWindow : Window
     public event Action? DeletePersonalBestRequested;
     public event Action<double, double>? Moved;
     public event Action<string>? HotkeyFailed;
+    /// <summary>Hotkeys are registered here but act on every overlay window, so the app decides what they do.</summary>
+    public event Action? ToggleHotkeyPressed;
+    public event Action? InteractHotkeyPressed;
 
     public OverlayWindow(OverlaySettings settings)
     {
@@ -63,9 +66,7 @@ public partial class OverlayWindow : Window
     public void SetInteractive(bool on)
     {
         _interactive = on;
-        var ex = GetWindowLong(_hwnd, GwlExStyle);
-        ex = on ? ex & ~(WsExTransparent | WsExNoActivate) : ex | WsExTransparent | WsExNoActivate;
-        SetWindowLong(_hwnd, GwlExStyle, ex);
+        ClickThrough.SetInteractive(_hwnd, on);
         InteractPanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         Frame.BorderThickness = new Thickness(on ? 1 : 0);
         if (!on) Moved?.Invoke(Left, Top);
@@ -138,7 +139,7 @@ public partial class OverlayWindow : Window
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
-        SetWindowLong(_hwnd, GwlExStyle, GetWindowLong(_hwnd, GwlExStyle) | WsExTransparent | WsExLayered | WsExToolWindow | WsExNoActivate);
+        ClickThrough.Apply(_hwnd);
         HwndSource.FromHwnd(_hwnd)!.AddHook(WndProc);
         Register(HotkeyToggle, _settings.ToggleHotkey);
         Register(HotkeyInteract, _settings.InteractHotkey);
@@ -157,11 +158,8 @@ public partial class OverlayWindow : Window
         {
             switch (wParam.ToInt32())
             {
-                case HotkeyToggle: ToggleVisible(); break;
-                case HotkeyInteract:
-                    if (!IsVisible) Show();
-                    SetInteractive(!_interactive);
-                    break;
+                case HotkeyToggle: ToggleHotkeyPressed?.Invoke(); break;
+                case HotkeyInteract: InteractHotkeyPressed?.Invoke(); break;
             }
             handled = true;
         }
@@ -253,14 +251,8 @@ public partial class OverlayWindow : Window
         }
     }
 
-    private const int GwlExStyle = -20;
-    private const int WsExTransparent = 0x20, WsExToolWindow = 0x80, WsExLayered = 0x80000, WsExNoActivate = 0x08000000;
     private const uint ModNoRepeat = 0x4000;
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr value);
-    private static long GetWindowLong(IntPtr hWnd, int nIndex) => GetWindowLongPtr(hWnd, nIndex).ToInt64();
-    private static void SetWindowLong(IntPtr hWnd, int nIndex, long value) => SetWindowLongPtr(hWnd, nIndex, new IntPtr(value));
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 }

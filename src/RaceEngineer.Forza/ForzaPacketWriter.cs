@@ -12,7 +12,21 @@ public static class ForzaPacketWriter
         var s = b.AsSpan();
         BinaryPrimitives.WriteInt32LittleEndian(s, 1);
         BinaryPrimitives.WriteUInt32LittleEndian(s[4..], (uint)f.TimestampMs);
+        F(s, 8, f.EngineMaxRpm ?? 0);
         F(s, 16, f.Rpm);
+        if (f.LocalAcceleration is { } a)
+        {
+            F(s, 20, a.X);
+            F(s, 24, a.Y);
+            F(s, 28, a.Z);
+        }
+        if (f.Suspension is { } q)
+        {
+            F(s, 68, q.FL);
+            F(s, 72, q.FR);
+            F(s, 76, q.RL);
+            F(s, 80, q.RR);
+        }
         I(s, 212, f.Car.Ordinal);
         I(s, 216, f.Car.Class);
         I(s, 220, f.Car.PerformanceIndex);
