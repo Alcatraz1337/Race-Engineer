@@ -2,7 +2,7 @@
 ; self-contained into publish\app and passes the version in; ISCC.exe can also be run on it directly.
 
 #ifndef AppVersion
-  #define AppVersion "1.2.0"
+  #define AppVersion "1.3.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\publish\app"
