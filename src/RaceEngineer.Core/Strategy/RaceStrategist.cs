@@ -42,6 +42,7 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     // Live calls waiting for budget or for a better turn: (rank, text, key).
     private readonly List<(int Rank, string Text, string Key)> _liveDue = [];
     private int _callsThisLap;
+    private static readonly FrameCalls NoCalls = new(null, [], null);
     private List<Candidate> _carried = [];
     private ComboKey? _combo;
     private float? _raceTime;
@@ -128,15 +129,21 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         _stint.OnFrame(f, corner);
         _position.OnFrame(f, corner);
         _wet.OnFrame(f, corner);
-        if (!s.Enabled) return new FrameCalls(debrief, [], null);
+        if (!s.Enabled) return debrief is null ? NoCalls : new FrameCalls(debrief, [], null);
 
-        var warnings = new List<string>();
+        List<string>? warnings = null;
         foreach (var call in _live.OnFrame(f, _monitor.FuelLapsRemaining))
         {
-            if (call.Warning) warnings.Add(call.Text);
-            else _liveDue.Add((0, call.Text, call.Key));
+            if (call.Warning) (warnings ??= []).Add(call.Text);
+            else
+            {
+                // Not said yet: queued, with the latest wording, until it is taken or the lap ends.
+                _liveDue.RemoveAll(d => d.Key == call.Key);
+                _liveDue.Add((0, call.Text, call.Key));
+            }
         }
-        return new FrameCalls(debrief, warnings, TakeLiveCall());
+        var strategyCall = TakeLiveCall();
+        return debrief is null && warnings is null && strategyCall is null ? NoCalls : new FrameCalls(debrief, warnings ?? [], strategyCall);
     }
 
     /// <summary>
@@ -148,6 +155,8 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (_callsThisLap >= MaxStrategyCallsPerLap || _liveDue.Count == 0) return null;
         var best = _liveDue.MinBy(c => c.Rank);
         _liveDue.Remove(best);
+        _live.MarkSpoken(best.Key);
+        _liveDue.RemoveAll(d => _live.IsSpoken(d.Key)); // a lower threshold of the same kind is now moot
         _callsThisLap++;
         return best.Text;
     }
@@ -167,6 +176,7 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
             else _raceLapsCompleted = counted + 1;
         }
         _live.OnLapCompleted();
+        _liveDue.Clear(); // an unspoken live call is stale now; its threshold is re-checked with current values
         if (_stint.Stint != _stintId) NewStint();
         var budget = MaxStrategyCallsPerLap - _callsThisLap;
         _callsThisLap = 0;

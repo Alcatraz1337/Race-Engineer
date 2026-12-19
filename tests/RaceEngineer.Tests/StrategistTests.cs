@@ -630,15 +630,23 @@ public class LiveWatchTests
 
     private static LiveWatch Watch() => new(new StrategySettings(), 105f);
 
+    /// <summary>Feeds frames and treats every non-warning call as spoken, like the strategist does.</summary>
     private static List<LiveCall> Run(LiveWatch w, params TelemetryFrame[] frames) =>
-        frames.SelectMany(f => w.OnFrame(f, null)).ToList();
+        frames.SelectMany(f => Take(w, f, null)).ToList();
+
+    private static List<LiveCall> Take(LiveWatch w, TelemetryFrame f, float? fuel)
+    {
+        var calls = w.OnFrame(f, fuel);
+        foreach (var c in calls.Where(c => !c.Warning)) w.MarkSpoken(c.Key);
+        return [.. calls];
+    }
 
     [Fact]
     public void Wear_threshold_names_the_axle()
     {
         var calls = Run(Watch(), F(0, W(0.3f, 0.3f, 0.48f, 0.48f)), F(5000, W(0.3f, 0.3f, 0.52f, 0.52f)));
         var call = Assert.Single(calls);
-        Assert.Equal("Rears at 50 percent.", call.Text);
+        Assert.Equal("Rears at 52 percent.", call.Text);
         Assert.False(call.Warning);
     }
 
@@ -646,7 +654,7 @@ public class LiveWatchTests
     public void Wear_threshold_names_one_tyre()
     {
         var calls = Run(Watch(), F(0, W(0.3f, 0.3f, 0.48f, 0.4f)), F(5000, W(0.3f, 0.3f, 0.52f, 0.4f)));
-        Assert.Equal("Rear-left at 50 percent.", Assert.Single(calls).Text);
+        Assert.Equal("Rear-left at 52 percent.", Assert.Single(calls).Text);
     }
 
     [Fact]
@@ -662,9 +670,9 @@ public class LiveWatchTests
         var w = Watch();
         var hotFronts = new TireQuad(110f, 110f, 80f, 80f);
         var calls = new List<LiveCall>();
-        for (var ms = 0L; ms <= 25_000; ms += 1000) calls.AddRange(w.OnFrame(F(ms, temps: hotFronts), null));
+        for (var ms = 0L; ms <= 25_000; ms += 1000) calls.AddRange(Take(w, F(ms, temps: hotFronts), null));
         Assert.Equal("Fronts running hot.", Assert.Single(calls).Text);
-        for (var ms = 26_000L; ms <= 55_000; ms += 1000) calls.AddRange(w.OnFrame(F(ms, temps: hotFronts), null));
+        for (var ms = 26_000L; ms <= 55_000; ms += 1000) calls.AddRange(Take(w, F(ms, temps: hotFronts), null));
         Assert.Single(calls);
     }
 
@@ -684,8 +692,8 @@ public class LiveWatchTests
         var w = Watch();
         var calls = new List<string>();
         var fuel = new float[] { 5.4f, 4.9f, 2.1f, 1.9f };
-        for (var i = 0; i < fuel.Length; i++) calls.AddRange(w.OnFrame(F(i * 5000L), fuel[i]).Select(c => c.Text));
-        Assert.Equal(["Fuel for 5 laps.", "Fuel for 2 laps."], calls);
+        for (var i = 0; i < fuel.Length; i++) calls.AddRange(Take(w, F(i * 5000L), fuel[i]).Select(c => c.Text));
+        Assert.Equal(["Fuel for 4 laps.", "Fuel for 1 lap."], calls);
     }
 
     [Fact]
@@ -714,6 +722,39 @@ public class LiveWatchTests
         w.NewStint();
         Assert.Empty(Run(w, F(5000, W(0.1f, 0.1f, 0.1f, 0.1f))));
         Assert.Single(Run(w, F(10_000, W(0.3f, 0.3f, 0.52f, 0.52f))));
+    }
+
+    [Fact]
+    public void Fuel_call_states_actual_laps_when_first_seen_below_threshold()
+    {
+        var calls = Take(Watch(), F(0), 3.2f);
+        Assert.Equal("Fuel for 3 laps.", Assert.Single(calls).Text);
+    }
+
+    [Fact]
+    public void Wear_call_states_actual_percent()
+    {
+        var calls = Run(Watch(), F(0, W(0.3f, 0.3f, 0.69f, 0.66f)));
+        Assert.Equal("Rears at 69 percent.", Assert.Single(calls).Text);
+    }
+
+    [Fact]
+    public void Unspoken_call_is_offered_again()
+    {
+        var w = Watch();
+        Assert.Single(w.OnFrame(F(0, W(0.3f, 0.3f, 0.52f, 0.52f)), null));
+        Assert.Single(w.OnFrame(F(5000, W(0.3f, 0.3f, 0.56f, 0.56f)), null)); // never marked spoken
+    }
+
+    [Fact]
+    public void Fuel_only_stop_does_not_repeat_wear_call()
+    {
+        var w = Watch();
+        Assert.Single(Take(w, F(0, W(0.3f, 0.3f, 0.52f, 0.52f)), 6f));
+        w.NewStint(); // a fuel-only stop: same tyres
+        var again = Take(w, F(5000, W(0.3f, 0.3f, 0.53f, 0.53f)), 6f);
+        Assert.Empty(again);
+        Assert.Equal("Fuel for 4 laps.", Assert.Single(Take(w, F(10_000, W(0.3f, 0.3f, 0.53f, 0.53f)), 4.4f)).Text);
     }
 
     [Fact]
@@ -778,6 +819,22 @@ public class RaceStrategistTests
         r.OnFrame(StrategyTestData.Frame(120_000, lap: 1, wear: 0.72f, position: 6), null);
         r.OnFrame(StrategyTestData.Frame(125_000, lap: 1, wear: 0.72f, position: 6), null);
         Assert.Equal("Down to P6.", r.OnLapCompleted(StrategyTestData.Lap(1, 100f, wear: 0.72f), null).StrategyCall);
+    }
+
+    [Fact]
+    public void Queued_live_call_is_dropped_at_lap_end_and_rechecked()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        r.OnFrame(StrategyTestData.Frame(0, fuel: 0.7f, wear: 0.3f), null);
+        r.OnLapCompleted(StrategyTestData.Lap(0, 90f, fuelStart: 0.7f, fuelEnd: 0.6f, wear: 0.3f), null); // 0.1 a lap
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(100_000, lap: 1, fuel: 0.6f, wear: 0.3f), null).StrategyCall);
+        Assert.NotNull(r.OnFrame(StrategyTestData.Frame(105_000, lap: 1, fuel: 0.55f, wear: 0.52f), null).StrategyCall);
+        Assert.NotNull(r.OnFrame(StrategyTestData.Frame(110_000, lap: 1, fuel: 0.55f, wear: 0.72f), null).StrategyCall);
+        // Fuel crosses 5 laps, but the lap's budget is spent: not spoken.
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(115_000, lap: 1, fuel: 0.45f, wear: 0.72f), null).StrategyCall);
+        r.OnLapCompleted(StrategyTestData.Lap(1, 90f, fuelStart: 0.55f, fuelEnd: 0.45f, wear: 0.72f), null);
+        var next = r.OnFrame(StrategyTestData.Frame(200_000, lap: 2, fuel: 0.34f, wear: 0.72f), null);
+        Assert.Equal("Fuel for 3 laps.", next.StrategyCall);
     }
 
     [Fact]

@@ -318,7 +318,7 @@ public class SessionTests
         var profiles = Enumerable.Range(0, 5).Select(_ => Track.DriveLap()).ToList();
         Feed(session, Track.GenerateFrames(profiles, new CarIdentity(1, 1, 700), 5, wearPerLap: 0.12f));
         var live = Assert.Single(calls, c => c.Kind == "strategy-live");
-        Assert.Equal("Fronts at 50 percent.", live.Text);
+        Assert.Matches(@"^Fronts at \d+ percent\.$", live.Text);
     }
 
     [Fact]
