@@ -143,6 +143,11 @@ public static class SettingsSchema
         [
             new("Panel", [
                 F("Overlay.Enabled", "Show the overlay", FieldKind.Toggle),
+                F("Overlay.Layout", "Layout", FieldKind.Choice, "Horizontal is one wide strip; switching to it moves the overlay just above the HUD.") with
+                {
+                    Choices = [new("vertical", "Vertical panel"), new("horizontal", "Horizontal strip (above the HUD)")],
+                    NeedsWindowRebuild = true,
+                },
                 F("Overlay.Opacity", "Background opacity", FieldKind.Slider, "Text always stays opaque.") with { Min = 0.2, Max = 1, Format = "0%", NeedsWindowRebuild = true },
                 F("Overlay.Scale", "Size", FieldKind.Slider) with { Min = 0.6, Max = 2.5, Format = "0.00×", NeedsWindowRebuild = true },
                 F("Overlay.Left", "Left", FieldKind.Number, "Easier: switch to interactive mode and drag it.") with { Unit = "px", NeedsWindowRebuild = true },

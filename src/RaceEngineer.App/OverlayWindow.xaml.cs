@@ -45,7 +45,9 @@ public partial class OverlayWindow : Window
         var alpha = (byte)(255 * Math.Clamp(settings.Opacity, 0.2, 1.0));
         Frame.Background = new SolidColorBrush(Color.FromArgb(alpha, 0x0E, 0x1A, 0x24));
         Scale.ScaleX = Scale.ScaleY = Math.Clamp(settings.Scale, 0.6, 2.5);
-        _turns = new TurnIndicator(TurnPanel);
+        IsHorizontal = string.Equals(settings.Layout, "horizontal", StringComparison.OrdinalIgnoreCase);
+        if (IsHorizontal) ArrangeHorizontal();
+        _turns = new TurnIndicator(TurnPanel, IsHorizontal);
         SourceInitialized += OnSourceInitialized;
         MouseLeftButtonDown += (_, e) =>
         {
@@ -54,6 +56,71 @@ public partial class OverlayWindow : Window
     }
 
     public bool IsInteractive => _interactive;
+    public bool IsHorizontal { get; }
+
+    /// <summary>Centres the overlay just above <paramref name="hud"/> (horizontal strip default spot).</summary>
+    public void DockAbove(Window hud)
+    {
+        if (!IsVisible || !hud.IsVisible) return;
+        Left = Math.Round(hud.Left + (hud.ActualWidth - ActualWidth) / 2);
+        Top = Math.Round(hud.Top - ActualHeight + 4);
+        Moved?.Invoke(Left, Top);
+    }
+
+    /// <summary>
+    /// One wide strip: lap time and deltas | turn ticker | corner insights | fuel, with the radio line and status
+    /// underneath. Reuses the vertical layout's elements so <see cref="Apply"/> is shared.
+    /// </summary>
+    private void ArrangeHorizontal()
+    {
+        Frame.Width = 840;
+        foreach (var e in new FrameworkElement[] { LapSection, CornerSection, RadioSection, FuelSection, TurnPanel, Status, InteractPanel })
+            ((Panel)e.Parent).Children.Remove(e);
+        Body.Children.Clear();
+        Body.Margin = new Thickness(12, 8, 12, 8);
+
+        var top = new Grid();
+        foreach (var width in new[] { new GridLength(250), GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        Place(top, LapSection, 0);
+        Place(top, VerticalRule(), 1);
+        TurnPanel.Orientation = Orientation.Vertical;
+        TurnPanel.HorizontalAlignment = HorizontalAlignment.Center;
+        Place(top, TurnPanel, 2);
+        Place(top, VerticalRule(), 3);
+        CornerSection.VerticalAlignment = VerticalAlignment.Center;
+        Place(top, CornerSection, 4);
+        Place(top, VerticalRule(), 5);
+        FuelSection.MinWidth = 52;
+        Place(top, FuelSection, 6);
+        Body.Children.Add(top);
+
+        Body.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Rule"), Margin = new Thickness(0, 7, 0, 6) });
+        Advice.LineHeight = 18;
+        Body.Children.Add(RadioSection);
+        Status.Margin = new Thickness(0, 5, 0, 0);
+        Body.Children.Add(Status);
+        InteractPanel.Orientation = Orientation.Horizontal;
+        InteractPanel.Margin = new Thickness(0, 6, 0, 0);
+        if (InteractPanel.Children[0] is TextBlock hint)
+        {
+            hint.VerticalAlignment = VerticalAlignment.Center;
+            hint.Margin = new Thickness(0, 0, 12, 0);
+        }
+        DeletePb.Margin = new Thickness(0);
+        Body.Children.Add(InteractPanel);
+    }
+
+    private static void Place(Grid grid, UIElement e, int column)
+    {
+        Grid.SetColumn(e, column);
+        grid.Children.Add(e);
+    }
+
+    private Border VerticalRule() => new()
+    {
+        Width = 1, Margin = new Thickness(14, 2, 14, 2), Background = (Brush)FindResource("Rule"),
+    };
 
     public void ToggleVisible()
     {

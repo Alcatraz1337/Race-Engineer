@@ -158,6 +158,13 @@ public partial class App : Application
             _overlay?.Close();
             _hud?.Close();
             CreateWindows(config);
+            // Switching to the horizontal strip: put it where it is meant to go, right above the HUD.
+            // Deferred until both windows have been laid out (the HUD places itself on Loaded).
+            if (_overlay!.IsHorizontal && !string.Equals(old.Overlay.Layout, config.Overlay.Layout, StringComparison.OrdinalIgnoreCase))
+            {
+                var (overlay, hud) = (_overlay, _hud!);
+                Dispatcher.BeginInvoke(() => overlay.DockAbove(hud), System.Windows.Threading.DispatcherPriority.ContextIdle);
+            }
         }
         else
         {

@@ -8,10 +8,12 @@ namespace RaceEngineer.App;
 /// <summary>
 /// Vertical turn ticker: next turn above, current turn large in the middle, previous below, each tinted by the
 /// time it lost or gained on the last lap. Slides up one row when the car moves on to the next turn.
+/// Horizontal: previous on the left, current in the middle, next on the right, sliding left.
 /// </summary>
 public sealed class TurnIndicator
 {
     private const double RowHeight = 24;
+    private const double CellWidth = 34;
     private static readonly Brush Red = Frozen(0xFF, 0x5A, 0x4A);
     private static readonly Brush Amber = Frozen(0xFF, 0xC2, 0x3D);
     private static readonly Brush Green = Frozen(0x3D, 0xDC, 0x84);
@@ -19,24 +21,35 @@ public sealed class TurnIndicator
     private static readonly Brush Dim = Frozen(0x7C, 0x8C, 0x99);
     private static readonly FontFamily Num = new("Bahnschrift SemiCondensed, Bahnschrift, Consolas");
 
-    // Rows top to bottom: turn +2, +1 (next), 0 (current), −1 (previous), −2. Rows 1..3 are visible.
-    private static readonly int[] Offsets = [2, 1, 0, -1, -2];
+    // Cells in layout order, vertical top to bottom: turn +2, +1 (next), 0 (current), −1 (previous), −2;
+    // horizontal left to right: −2, −1, 0, +1, +2. Cells 1..3 are visible.
+    private readonly int[] _offsets;
     private readonly TextBlock[] _rows = new TextBlock[5];
-    private readonly TranslateTransform _slide = new(0, -RowHeight);
+    private readonly TranslateTransform _slide;
+    private readonly DependencyProperty _slideAxis;
+    private readonly double _step;
     private readonly TextBlock _delta;
     private int? _current;
     private int _count;
     private IReadOnlyDictionary<int, float> _deltas = new Dictionary<int, float>();
 
-    public TurnIndicator(Panel host)
+    /// <param name="host">Vertical: a horizontal panel (ticker, then the delta to its right). Horizontal: a vertical
+    /// panel (ticker, then the delta below it).</param>
+    public TurnIndicator(Panel host, bool horizontal = false)
     {
-        var column = new StackPanel { RenderTransform = _slide };
+        _offsets = horizontal ? [-2, -1, 0, 1, 2] : [2, 1, 0, -1, -2];
+        _step = horizontal ? CellWidth : RowHeight;
+        _slideAxis = horizontal ? TranslateTransform.XProperty : TranslateTransform.YProperty;
+        _slide = horizontal ? new TranslateTransform(-CellWidth, 0) : new TranslateTransform(0, -RowHeight);
+
+        var strip = new StackPanel { RenderTransform = _slide, Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical };
         for (var i = 0; i < _rows.Length; i++)
         {
-            var center = Offsets[i] == 0;
+            var center = _offsets[i] == 0;
             _rows[i] = new TextBlock
             {
-                Height = RowHeight,
+                Height = RowHeight + (horizontal ? 4 : 0),
+                Width = horizontal ? CellWidth : double.NaN,
                 FontFamily = Num,
                 FontSize = center ? 22 : 13,
                 FontWeight = center ? FontWeights.SemiBold : FontWeights.Normal,
@@ -44,13 +57,16 @@ public sealed class TurnIndicator
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Padding = new Thickness(0, center ? 0 : 5, 0, 0),
+                // Smaller labels sit on the big one's baseline.
+                Padding = new Thickness(0, center ? 0 : horizontal ? 9 : 5, 0, 0),
             };
-            column.Children.Add(_rows[i]);
+            strip.Children.Add(_rows[i]);
         }
-        var viewport = new Canvas { Width = 40, Height = RowHeight * 3, ClipToBounds = true };
-        viewport.Children.Add(column);
-        column.Width = viewport.Width;
+        var viewport = horizontal
+            ? new Canvas { Width = CellWidth * 3, Height = RowHeight + 4, ClipToBounds = true }
+            : new Canvas { Width = 40, Height = RowHeight * 3, ClipToBounds = true };
+        viewport.Children.Add(strip);
+        if (!horizontal) strip.Width = viewport.Width;
 
         _delta = new TextBlock
         {
@@ -58,7 +74,9 @@ public sealed class TurnIndicator
             FontSize = 13,
             MinWidth = 40,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(2, 0, 0, 0),
+            HorizontalAlignment = horizontal ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+            TextAlignment = horizontal ? TextAlignment.Center : TextAlignment.Left,
+            Margin = horizontal ? new Thickness(0, 2, 0, 0) : new Thickness(2, 0, 0, 0),
         };
         host.Children.Add(viewport);
         host.Children.Add(_delta);
@@ -76,12 +94,13 @@ public sealed class TurnIndicator
         Render();
         if (advanced)
         {
-            // New layout starts one row lower (looks like the old one) and slides up into place.
-            var slide = new DoubleAnimation(-2 * RowHeight, -RowHeight, TimeSpan.FromMilliseconds(180))
+            // New layout starts one cell back (looks like the old one) and slides into place.
+            var from = _slideAxis == TranslateTransform.XProperty ? 0 : -2 * _step;
+            var slide = new DoubleAnimation(from, -_step, TimeSpan.FromMilliseconds(180))
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
             };
-            _slide.BeginAnimation(TranslateTransform.YProperty, slide);
+            _slide.BeginAnimation(_slideAxis, slide);
         }
     }
 
@@ -92,15 +111,15 @@ public sealed class TurnIndicator
             var row = _rows[i];
             if (_current is not { } c || _count == 0)
             {
-                row.Text = Offsets[i] == 0 ? "T—" : "";
+                row.Text = _offsets[i] == 0 ? "T—" : "";
                 row.Foreground = Dim;
                 continue;
             }
             // With fewer turns than rows, don't repeat the current turn above/below itself.
-            var hide = Offsets[i] != 0 && Math.Abs(Offsets[i]) >= _count;
-            var n = Wrap(c + Offsets[i], _count);
+            var hide = _offsets[i] != 0 && Math.Abs(_offsets[i]) >= _count;
+            var n = Wrap(c + _offsets[i], _count);
             row.Text = hide ? "" : $"T{n}";
-            row.Foreground = Tint(n, Offsets[i] == 0);
+            row.Foreground = Tint(n, _offsets[i] == 0);
         }
 
         if (_current is { } cur && _deltas.TryGetValue(cur, out var d))

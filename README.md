@@ -153,6 +153,7 @@ one. Corner detection and comparison thresholds live in the config's `Analysis` 
 | `Speech.KokoroUnloadAfterSeconds` | unload the voice model after this many idle seconds to save memory, default 30; 0 = keep loaded |
 | `Strategy.FuelLapsWarning` | warn when fewer than this many laps of fuel are left, default 2 |
 | `Strategy.TireWearWarnings` | tyre wear warning levels, default 0.7 / 0.85 |
+| `Overlay.Layout` | `vertical` (default) or `horizontal`: a wide strip that docks above the HUD |
 | `Overlay.*` | position, background opacity, scale, hotkeys |
 
 The AI key is stored in the config encrypted with Windows DPAPI, so only your Windows user can decrypt it. The
