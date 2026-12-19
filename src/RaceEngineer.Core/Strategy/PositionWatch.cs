@@ -22,6 +22,11 @@ public sealed class PositionWatch(StrategySettings s)
     private long _rawSinceMs;
     private int? _rawCorner;
     private int _lapsSinceCall;
+    private long _nowMs;
+    private long _settledAtMs;
+
+    /// <summary>A big move is called only after the settled position has stayed put this long, so a pit stop or a multi-car pass is said once.</summary>
+    public const float ImmediateStableSeconds = 8f;
 
     /// <summary>Settled position.</summary>
     public int? Position { get; private set; }
@@ -35,11 +40,12 @@ public sealed class PositionWatch(StrategySettings s)
     public void OnFrame(TelemetryFrame f, int? corner)
     {
         if (f.RacePosition is not { } pos) return;
+        _nowMs = f.TimestampMs;
 
         if (Position is null)
         {
             Position = StartPosition = Announced = _raw = pos;
-            _rawSinceMs = f.TimestampMs;
+            _rawSinceMs = _settledAtMs = f.TimestampMs;
             return;
         }
 
@@ -56,17 +62,18 @@ public sealed class PositionWatch(StrategySettings s)
         _history.Add(change);
         _lap.Add(change);
         Position = pos;
+        _settledAtMs = f.TimestampMs;
     }
 
     /// <summary>
-    /// A line for a settled move of 2+ places since the last position call, or null. Does not change
+    /// A line for a settled move of 2+ places since the last position call that has been stable for <see cref="ImmediateStableSeconds"/>, or null. Does not change
     /// <see cref="Announced"/>: call <see cref="MarkAnnounced"/> when the line is actually spoken.
     /// </summary>
     public string? TakeImmediate()
     {
         if (Position is not { } now || Announced is not { } was) return null;
         var net = was - now; // positive = places gained
-        if (Math.Abs(net) < 2) return null;
+        if (Math.Abs(net) < 2 || _nowMs - _settledAtMs < ImmediateStableSeconds * 1000f) return null;
         return net > 0 ? $"Up {net}, P{now}." : $"Down {-net}, P{now}.";
     }
 
@@ -101,12 +108,12 @@ public sealed class PositionWatch(StrategySettings s)
         var cmp = report?.VsPrevious;
         if (cmp is not null)
         {
-            var costly = changes.Where(c => c.To > c.From && c.Corner is not null)
-                .Select(c => cmp.Corners.FirstOrDefault(k => k.Number == c.Corner))
-                .Where(k => k is not null && k.TimeDelta >= s.MistakeLossSeconds)
-                .OrderByDescending(k => k!.TimeDelta)
+            var (costlyChange, costly) = changes.Where(c => c.To > c.From && c.Corner is not null)
+                .Select(c => (Change: c, Corner: cmp.Corners.FirstOrDefault(k => k.Number == c.Corner)))
+                .Where(x => x.Corner is not null && x.Corner.TimeDelta >= s.MistakeLossSeconds)
+                .OrderByDescending(x => x.Corner!.TimeDelta)
                 .FirstOrDefault();
-            if (costly is not null) return $"Lost P{from} at T{costly.Number}, that cost you.";
+            if (costly is not null) return $"Lost P{costlyChange.From} at T{costly.Number}, that cost you.";
             if (lap.IsClean && cmp.Delta <= 0.5f) return $"P{to}, clean lap, they're just quicker.";
         }
         return $"Down {-net}, P{to}.";
@@ -117,7 +124,7 @@ public sealed class PositionWatch(StrategySettings s)
         _history.Clear();
         _lap.Clear();
         Position = StartPosition = Announced = _raw = _rawCorner = null;
-        _rawSinceMs = 0;
+        _rawSinceMs = _nowMs = _settledAtMs = 0;
         _lapsSinceCall = 0;
     }
 }

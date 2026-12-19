@@ -508,6 +508,8 @@ public class PositionWatchTests
         w.OnFrame(F(1000, 6), 2);
         Assert.Null(w.TakeImmediate()); // not settled yet
         w.OnFrame(F(5000, 6), 2);
+        Assert.Null(w.TakeImmediate()); // settled, but not stable yet
+        w.OnFrame(F(13_000, 6), 2);
         Assert.Equal("Up 2, P6.", w.TakeImmediate());
         Assert.Equal("Up 2, P6.", w.TakeImmediate()); // offered again until it is actually spoken
         w.MarkAnnounced();
@@ -522,6 +524,7 @@ public class PositionWatchTests
         w.OnFrame(F(0, 8), null);
         w.OnFrame(F(1000, 10), 2);
         w.OnFrame(F(5000, 10), 2);
+        w.OnFrame(F(13_000, 10), 2);
         Assert.Equal("Down 2, P10.", w.TakeImmediate());
     }
 
@@ -532,10 +535,53 @@ public class PositionWatchTests
         w.OnFrame(F(0, 8), null);
         w.OnFrame(F(1000, 6), 2);
         w.OnFrame(F(5000, 6), 2);
+        w.OnFrame(F(13_000, 6), 2);
         Assert.Equal("Up 2, P6.", w.TakeImmediate()); // never spoken
-        w.OnFrame(F(6000, 5), 3);
-        w.OnFrame(F(10_000, 5), 3);
+        w.OnFrame(F(14_000, 5), 3);
+        w.OnFrame(F(18_000, 5), 3);
+        w.OnFrame(F(26_000, 5), 3);
         Assert.Equal("Up 3, P5.", w.TakeImmediate());
+    }
+
+    [Fact]
+    public void Immediate_waits_until_position_is_stable()
+    {
+        var w = new PositionWatch(S);
+        w.OnFrame(F(0, 8), null);
+        w.OnFrame(F(1000, 6), 2);
+        w.OnFrame(F(4000, 6), 2); // settles here
+        w.OnFrame(F(9000, 6), 2);
+        Assert.Null(w.TakeImmediate()); // +5 s
+        w.OnFrame(F(12_000, 6), 2);
+        Assert.Equal("Up 2, P6.", w.TakeImmediate()); // +8 s
+    }
+
+    [Fact]
+    public void Pit_stop_drop_is_called_once_consolidated()
+    {
+        var w = new PositionWatch(S);
+        var lines = new List<string>();
+        w.OnFrame(F(0, 1), null);
+        long t = 0;
+        for (var p = 3; p <= 19; p += 2)
+        {
+            // each new place holds 4 s (settles after 3 s), then the next car passes
+            for (var k = 0; k < 5; k++)
+            {
+                t += 1000;
+                w.OnFrame(F(t, p), null);
+                if (w.TakeImmediate() is { } line) lines.Add(line);
+            }
+        }
+        w.OnFrame(F(t + 1000, 19), null); // P18 and P19 passes: finish on 19
+        Assert.Empty(lines); // nothing while it is still changing
+        for (var k = 0; k < 10; k++)
+        {
+            t += 1000;
+            w.OnFrame(F(t + 1000, 19), null);
+            if (w.TakeImmediate() is { } line) { lines.Add(line); w.MarkAnnounced(); }
+        }
+        Assert.Equal(["Down 18, P19."], lines);
     }
 
     [Fact]
@@ -928,8 +974,9 @@ public class RaceStrategistTests
         var r = new RaceStrategist(new StrategySettings(), 105f);
         Assert.Null(r.OnFrame(StrategyTestData.Frame(0, position: 8), null).StrategyCall);
         Assert.Null(r.OnFrame(StrategyTestData.Frame(1000, position: 6), 2).StrategyCall);
-        Assert.Equal("Up 2, P6.", r.OnFrame(StrategyTestData.Frame(5000, position: 6), 2).StrategyCall);
-        Assert.Null(r.OnFrame(StrategyTestData.Frame(10_000, position: 6), 2).StrategyCall);
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(5000, position: 6), 2).StrategyCall); // settled, not stable yet
+        Assert.Equal("Up 2, P6.", r.OnFrame(StrategyTestData.Frame(13_000, position: 6), 2).StrategyCall);
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(18_000, position: 6), 2).StrategyCall);
         Assert.Null(r.OnLapCompleted(StrategyTestData.Lap(0, 100f), null).StrategyCall); // already said
     }
 
@@ -942,7 +989,7 @@ public class RaceStrategistTests
         var both = r.OnFrame(StrategyTestData.Frame(5000, wear: 0.52f, position: 6), 2);
         Assert.NotEqual("Up 2, P6.", both.StrategyCall);
         Assert.NotNull(both.StrategyCall);
-        Assert.Equal("Up 2, P6.", r.OnFrame(StrategyTestData.Frame(10_000, wear: 0.52f, position: 6), 2).StrategyCall);
+        Assert.Equal("Up 2, P6.", r.OnFrame(StrategyTestData.Frame(13_000, wear: 0.52f, position: 6), 2).StrategyCall);
     }
 
     [Fact]
@@ -953,7 +1000,7 @@ public class RaceStrategistTests
         Assert.NotNull(r.OnFrame(StrategyTestData.Frame(5000, wear: 0.52f, position: 8), null).StrategyCall);
         Assert.NotNull(r.OnFrame(StrategyTestData.Frame(10_000, wear: 0.72f, position: 8), null).StrategyCall); // budget spent
         r.OnFrame(StrategyTestData.Frame(11_000, wear: 0.72f, position: 6), 2);
-        Assert.Null(r.OnFrame(StrategyTestData.Frame(15_000, wear: 0.72f, position: 6), 2).StrategyCall);
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(25_000, wear: 0.72f, position: 6), 2).StrategyCall);
         // Next lap: the move is still unannounced, so the lap-end/next check offers it with the numbers as they are.
         r.OnLapCompleted(StrategyTestData.Lap(0, 100f, wear: 0.72f), null);
         Assert.Equal("Up 2, P6.", r.OnFrame(StrategyTestData.Frame(120_000, lap: 1, wear: 0.72f, position: 6), 2).StrategyCall);
@@ -971,7 +1018,8 @@ public class RaceStrategistTests
         Assert.Null(r.OnLapCompleted(StrategyTestData.Lap(0, 100f, wear: 0.72f), null).StrategyCall);
         // The next lap has its budget back; the 4->6 move is two places since the last call, so it is called mid-lap.
         r.OnFrame(StrategyTestData.Frame(120_000, lap: 1, wear: 0.72f, position: 6), null);
-        Assert.Equal("Down 2, P6.", r.OnFrame(StrategyTestData.Frame(125_000, lap: 1, wear: 0.72f, position: 6), null).StrategyCall);
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(125_000, lap: 1, wear: 0.72f, position: 6), null).StrategyCall);
+        Assert.Equal("Down 2, P6.", r.OnFrame(StrategyTestData.Frame(133_000, lap: 1, wear: 0.72f, position: 6), null).StrategyCall);
     }
 
     [Fact]
