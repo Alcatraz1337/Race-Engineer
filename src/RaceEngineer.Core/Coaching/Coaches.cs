@@ -255,7 +255,8 @@ public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<s
                 foreach (var item in a)
                     foreach (var v in AllowedNumbers(item)) yield return v;
                 break;
-            case JsonValue v when v.TryGetValue<double>(out var d):
+            case JsonValue v when (v.TryGetValue<double>(out var d) || v.TryGetValue<int>(out var i) && (d = i) == i
+                                   || v.TryGetValue<long>(out var l) && (d = l) == l):
                 var abs = Math.Abs(d);
                 yield return abs;
                 if (abs < 1) yield return Math.Round(abs * 10); // "4 tenths"
@@ -265,7 +266,7 @@ public sealed partial class AiCoach(HttpClient http, AiSettings settings, Func<s
 
     [GeneratedRegex(@"T\d{1,2}")] private static partial Regex CornerRegex();
     [GeneratedRegex(@"\d+(\.\d+)?")] private static partial Regex NumberRegex();
-    [GeneratedRegex(@"\d+:\d{2}(\.\d+)?")] private static partial Regex LapTimeRegex();
+    [GeneratedRegex(@"\d+:\d{2}(\.\d+)?|\d+\.\d+s\b")] private static partial Regex LapTimeRegex();
     [GeneratedRegex(@"\p{IsCJKUnifiedIdeographs}")] private static partial Regex CjkRegex();
     [GeneratedRegex(@"[A-Za-z]")] private static partial Regex LatinRegex();
 }

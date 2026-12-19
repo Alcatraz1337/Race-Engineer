@@ -145,7 +145,7 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
             ["cleanLaps"] = clean.Count,
             ["bestLap"] = best is null ? null : new JsonObject { ["lap"] = best.LapNumber + 1, ["time"] = SpeechText.LapTime(best.LapTime) },
             ["lapTimes"] = Array(clean.Select(l => SpeechText.LapTime(l.LapTime))),
-            ["paceSlope"] = MathF.Round(pace.Slope ?? 0f, 2),
+            ["paceSlope"] = pace.Slope is { } slope ? MathF.Round(slope, 2) : null,
             ["fadeSinceLap"] = pace.FadeSinceLap + 1,
             ["pitStops"] = Array(_stint.PitStopLaps.Select(l => l + 1)),
             ["position"] = _position.StartPosition is { } start

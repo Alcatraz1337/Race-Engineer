@@ -119,6 +119,23 @@ public class DebriefTests
     }
 
     [Fact]
+    public void Validate_accepts_sub_minute_time_strings()
+    {
+        var input = FullInput();
+        input["bestLap"] = new JsonObject { ["lap"] = 4, ["time"] = "52.3s" };
+        Assert.Null(AiCoach.Validate("Best 52.3s on lap 4.", input, 400));
+    }
+
+    [Fact]
+    public async Task Rule_debrief_skips_pace_when_slope_unknown()
+    {
+        var input = FullInput();
+        input["paceSlope"] = null;
+        var d = await new RuleDebriefer(new StrategySettings()).WriteAsync(input, default);
+        Assert.DoesNotContain("Pace", d!.Text);
+    }
+
+    [Fact]
     public async Task Ai_reply_with_unknown_corner_falls_back()
     {
         var logs = new List<string>();
