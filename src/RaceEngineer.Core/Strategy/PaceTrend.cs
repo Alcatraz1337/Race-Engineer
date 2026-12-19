@@ -10,6 +10,8 @@ public static class PaceTrend
     private const int WindowLaps = 8;
     private const int ConsistencyLaps = 4;
     private const float SlideRatio = 1.15f;
+    /// <summary>A lap this much slower than the median eligible lap is a mistake, not tyre fade.</summary>
+    private const float MistakeSeconds = 1.5f;
 
     /// <summary>Least-squares slope in seconds per lap; null with fewer than two laps.</summary>
     public static float? Slope(IReadOnlyList<float> lapTimes)
@@ -36,7 +38,13 @@ public static class PaceTrend
             if (l.Clean && l.Kind == Laps.LapKind.Flying && !l.PitLap && !outLap) eligible.Add(l);
         }
 
-        var window = eligible.Count > WindowLaps ? eligible.GetRange(eligible.Count - WindowLaps, WindowLaps) : eligible;
+        var sorted = eligible.Select(l => l.LapTime).Order().ToList();
+        var median = sorted.Count == 0 ? 0f
+            : sorted.Count % 2 == 1 ? sorted[sorted.Count / 2] : (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2f;
+        // Only isolated slow laps are mistakes; consecutive slow laps are a real fade and stay in the window.
+        bool Slow(int i) => i >= 0 && i < eligible.Count && eligible[i].LapTime > median + MistakeSeconds;
+        var steady = eligible.Where((_, i) => !(Slow(i) && !Slow(i - 1) && !Slow(i + 1))).ToList();
+        var window = steady.Count > WindowLaps ? steady.GetRange(steady.Count - WindowLaps, WindowLaps) : steady;
         var slope = Slope(window.Select(l => l.LapTime).ToList());
         var fading = window.Count >= s.PaceMinLaps && slope >= s.PaceFadeSecondsPerLap;
 
@@ -52,7 +60,7 @@ public static class PaceTrend
 
     private static (FadeCause, bool) Cause(List<StintLap> window, float tyreHotC)
     {
-        if (window[^1].MaxTyreTempC is { } t && t.Max > tyreHotC)
+        if (window[^1].MeanTyreTempC is { } t && t.Max > tyreHotC)
             return (FadeCause.Overheating, MathF.Max(t.RL, t.RR) >= MathF.Max(t.FL, t.FR));
 
         if (window.Count >= 4)

@@ -66,6 +66,7 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (comboChanged || clockReset)
         {
             debrief = ResetSession();
+            if (comboChanged) RaceLaps = null; // race length clears when the combo changes, not on a clock reset
             _raceTime = null;
         }
         _combo = f.Combo;
@@ -182,7 +183,6 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         _wet.Reset();
         _carried = [];
         _cleanSinceDebrief = 0;
-        RaceLaps = null;
         NewStint();
         return input;
     }

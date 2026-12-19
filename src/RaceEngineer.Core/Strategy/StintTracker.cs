@@ -7,7 +7,7 @@ namespace RaceEngineer.Core.Strategy;
 public sealed record CornerFrameStats(float MeanFrontSlip, float MeanRearSlip, int KerbFrames, int Frames);
 
 public sealed record StintLap(int LapNumber, float LapTime, LapKind Kind, bool Clean, int Stint, bool PitLap,
-    float? FuelAtEnd, TireQuad? WearAtEnd, TireQuad? MaxTyreTempC, float? FrontSlip, float? RearSlip,
+    float? FuelAtEnd, TireQuad? WearAtEnd, TireQuad? MaxTyreTempC, TireQuad? MeanTyreTempC, float? FrontSlip, float? RearSlip,
     int? PositionAtStart, int? PositionAtEnd, LapReport? Report,
     IReadOnlyDictionary<int, CornerFrameStats> Corners, IReadOnlyList<int?> BigMomentCorners);
 
@@ -29,6 +29,8 @@ public sealed class StintTracker
     private double _frontSum, _rearSum;
     private int _slipFrames;
     private TireQuad? _maxTemp;
+    private double _tFL, _tFR, _tRL, _tRR;
+    private int _tempFrames;
     private int? _posStart, _posEnd;
     private bool _pitThisLap;
     private float _lastFuel = -1, _lastMaxWear = -1;
@@ -65,6 +67,8 @@ public sealed class StintTracker
         _maxTemp = _maxTemp is { } m
             ? new TireQuad(MathF.Max(m.FL, t.FL), MathF.Max(m.FR, t.FR), MathF.Max(m.RL, t.RL), MathF.Max(m.RR, t.RR))
             : t;
+
+        _tFL += t.FL; _tFR += t.FR; _tRL += t.RL; _tRR += t.RR; _tempFrames++;
 
         if (f.RacePosition is { } pos)
         {
@@ -106,7 +110,7 @@ public sealed class StintTracker
         var stintLap = new StintLap(
             lap.Trace.LapNumber, lap.Trace.LapTime, lap.Kind,
             lap.IsClean && lap.Kind != LapKind.Partial,
-            Stint, _pitThisLap, lap.FuelAtEnd, lap.TireWearAtEnd, _maxTemp,
+            Stint, _pitThisLap, lap.FuelAtEnd, lap.TireWearAtEnd, _maxTemp, MeanTemp(),
             _slipFrames > 0 ? (float)(_frontSum / _slipFrames) : null,
             _slipFrames > 0 ? (float)(_rearSum / _slipFrames) : null,
             _posStart, _posEnd, report, corners, _moments.ToList());
@@ -131,6 +135,9 @@ public sealed class StintTracker
         ResetLap();
     }
 
+    private TireQuad? MeanTemp() => _tempFrames == 0 ? null
+        : new TireQuad((float)(_tFL / _tempFrames), (float)(_tFR / _tempFrames), (float)(_tRL / _tempFrames), (float)(_tRR / _tempFrames));
+
     private CornerAcc Corner(int c) => _corners.TryGetValue(c, out var a) ? a : _corners[c] = new CornerAcc();
 
     private void ResetLap()
@@ -138,6 +145,8 @@ public sealed class StintTracker
         _frontSum = _rearSum = 0;
         _slipFrames = 0;
         _maxTemp = null;
+        _tFL = _tFR = _tRL = _tRR = 0;
+        _tempFrames = 0;
         _posStart = _posEnd = null;
         _pitThisLap = false;
         _moments.Clear();

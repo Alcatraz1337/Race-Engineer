@@ -60,6 +60,7 @@ internal static class PaceData
         new(n, time, kind, clean, stint, pit, null,
             wear is { } w ? new TireQuad(w, w, w, w) : null,
             tempC is { } t ? new TireQuad(t, t, t, t) : null,
+            tempC is { } m ? new TireQuad(m, m, m, m) : null,
             front, rear, null, null, null,
             new Dictionary<int, CornerFrameStats>(), []);
 }
@@ -124,10 +125,37 @@ public class PaceTrendTests
             .Select(i => PaceData.L(i + 1, 100f + 0.3f * i, front: 1.0f, rear: 1.0f + 0.075f * i,
                 tempC: 80f)).ToList();
         var last = stint[^1];
-        stint[^1] = last with { MaxTyreTempC = new TireQuad(90, 90, 112, 90) };
+        stint[^1] = last with { MeanTyreTempC = new TireQuad(90, 90, 112, 90) };
         var r = PaceTrend.Analyze(stint, S, 105f);
         Assert.Equal(FadeCause.Overheating, r.Cause);
         Assert.True(r.RearAxle);
+    }
+
+    [Fact]
+    public void Brief_temperature_spike_is_not_overheating()
+    {
+        var stint = Enumerable.Range(0, 5)
+            .Select(i => PaceData.L(i + 1, 100f + 0.3f * i, tempC: 85f)).ToList();
+        stint[^1] = stint[^1] with { MaxTyreTempC = new TireQuad(130, 90, 90, 90) };
+        var r = PaceTrend.Analyze(stint, S, 105f);
+        Assert.True(r.Fading);
+        Assert.NotEqual(FadeCause.Overheating, r.Cause);
+    }
+
+    [Fact]
+    public void Single_mistake_lap_is_not_fade()
+    {
+        var stint = new[] { 118.1f, 116.1f, 118.2f, 123.6f }.Select((t, i) => PaceData.L(i + 1, t)).ToList();
+        Assert.False(PaceTrend.Analyze(stint, S, 105f).Fading);
+    }
+
+    [Fact]
+    public void Long_gradual_fade_still_detected()
+    {
+        var stint = Enumerable.Range(0, 8).Select(i => PaceData.L(i + 1, 100f + 0.4f * i)).ToList();
+        var r = PaceTrend.Analyze(stint, S, 105f);
+        Assert.True(r.Fading);
+        Assert.Equal(1, r.FadeSinceLap);
     }
 
     [Fact]
@@ -168,6 +196,7 @@ public class StintTrackerTests
         Assert.Equal(1f, l.FrontSlip!.Value, 3);
         Assert.Equal(3f, l.RearSlip!.Value, 3);
         Assert.Equal(89f, l.MaxTyreTempC!.Value.FL);
+        Assert.Equal(84.5f, l.MeanTyreTempC!.Value.FL, 3);
         Assert.Equal(5, l.PositionAtStart);
         Assert.Equal(4, l.PositionAtEnd);
         Assert.True(l.Clean);
@@ -735,9 +764,28 @@ public class RaceStrategistTests
         var input = r.OnFrame(StrategyTestData.Frame(500_000, raceTime: 2f), null);
         Assert.NotNull(input);
         Assert.Equal(4, input!["laps"]!.GetValue<int>());
-        Assert.Null(r.RaceLaps);
+        Assert.Equal(20, r.RaceLaps);
         Assert.Equal(0, r.CleanLapsSinceDebrief);
         Assert.Equal(0, r.BuildDebriefInput()["laps"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void Race_laps_survive_first_frame()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        r.OnFrame(StrategyTestData.Frame(0), null);
+        r.OnFrame(StrategyTestData.Frame(16), null);
+        Assert.Equal(20, r.RaceLaps);
+    }
+
+    [Fact]
+    public void Race_laps_survive_race_clock_reset()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        r.OnFrame(StrategyTestData.Frame(0, raceTime: 600f), null);
+        r.OnFrame(StrategyTestData.Frame(16, raceTime: 2f), null);
+        Assert.Equal(20, r.RaceLaps);
+        Assert.Equal(0, r.CleanLapsSinceDebrief);
     }
 
     [Fact]
@@ -776,7 +824,7 @@ public class RaceStrategistTests
         for (var n = 0; n < 4; n++) Run(r, n, raceTime: 79f);
         var input = r.OnFrame(StrategyTestData.Frame(500_000, raceTime: 36f), null);
         Assert.NotNull(input);
-        Assert.Null(r.RaceLaps);
+        Assert.Equal(20, r.RaceLaps);
     }
 
     [Fact]
