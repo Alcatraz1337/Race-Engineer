@@ -329,7 +329,7 @@ public sealed class EngineerSession
             Status = "Receiving",
         });
 
-        if (_coachSettings.IsOff)
+        if (_coachSettings.IsOff())
         {
             Update(s => s with { Advice = null, AdviceSource = null });
             return;

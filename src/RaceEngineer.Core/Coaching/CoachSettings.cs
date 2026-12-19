@@ -9,12 +9,12 @@ public sealed record CoachSettings
     /// <summary>In "big" mode, a corner losing at least this many seconds makes the lap worth a call.</summary>
     public float BigLossSeconds { get; init; } = 0.5f;
 
-    public bool IsOff => string.Equals(Mode, "off", StringComparison.OrdinalIgnoreCase);
+    public bool IsOff() => string.Equals(Mode, "off", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Unknown modes behave as "on".</summary>
     public static bool ShouldSpeak(CoachSettings c, LapReport r)
     {
-        if (c.IsOff) return false;
+        if (c.IsOff()) return false;
         if (!string.Equals(c.Mode, "big", StringComparison.OrdinalIgnoreCase)) return true;
         if (r.IsNewPersonalBest || r.IsFirstReference) return true;
         var corners = r.Primary?.Corners;
