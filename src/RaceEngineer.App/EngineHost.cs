@@ -67,8 +67,11 @@ public sealed class EngineHost : IDisposable
 
     public void Restart()
     {
+        // The race length belongs to the race, not the engine: keep it across a settings reload.
+        var raceLaps = Session?.RaceLaps;
         Stop();
         Start();
+        if (Session is not null) Session.RaceLaps = raceLaps;
     }
 
     public void Stop()
