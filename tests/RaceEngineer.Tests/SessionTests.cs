@@ -161,7 +161,7 @@ public class StrategyTests
     };
 
     [Fact]
-    public void Warns_once_per_fuel_level_and_tire_level()
+    public void Warns_once_per_fuel_level()
     {
         var m = new StrategyMonitor();
         Assert.Empty(m.OnLapCompleted(Lap(1.0f, 0.8f)));    // 4 laps left
@@ -169,8 +169,7 @@ public class StrategyTests
         Assert.Equal(["Fuel for 1 more lap."], m.OnLapCompleted(Lap(0.6f, 0.39f)));  // 1.9
         Assert.Empty(m.OnLapCompleted(Lap(0.39f, 0.35f, wear: 0.2f))); // still 1.x after a slow lap: no repeat
         Assert.Contains("Not enough fuel to finish this lap.", m.OnLapCompleted(Lap(0.35f, 0.12f)));
-        Assert.Equal(["Front-left at 72% wear, look after it."], m.OnLapCompleted(Lap(0.12f, 0.12f, wear: 0.72f)));
-        Assert.Empty(m.OnLapCompleted(Lap(0.12f, 0.12f, wear: 0.75f)));
+        Assert.Empty(m.OnLapCompleted(Lap(0.12f, 0.12f, wear: 0.72f)));
     }
 
     [Fact]
@@ -309,6 +308,17 @@ public class SessionTests
         Feed(session, frames);
         Assert.Contains(calls, c => c.Text.StartsWith("Pace down"));
         Assert.All(calls, c => Assert.Equal(SpeechPriority.Strategy, c.Priority));
+    }
+
+    [Fact]
+    public void Live_wear_call_is_spoken_mid_lap()
+    {
+        var (session, _, calls, _) = NewSession();
+        // Front wear climbs 0.12 a lap: it passes 0.5 early in the 5th lap, which never completes.
+        var profiles = Enumerable.Range(0, 5).Select(_ => Track.DriveLap()).ToList();
+        Feed(session, Track.GenerateFrames(profiles, new CarIdentity(1, 1, 700), 5, wearPerLap: 0.12f));
+        var live = Assert.Single(calls, c => c.Kind == "strategy-live");
+        Assert.Equal("Fronts at 50 percent.", live.Text);
     }
 
     [Fact]

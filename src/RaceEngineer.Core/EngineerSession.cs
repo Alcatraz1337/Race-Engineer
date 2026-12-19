@@ -227,14 +227,16 @@ public sealed class EngineerSession
 
         // The strategist needs the corner, so locate the car before feeding it.
         var where = Locate(f);
-        JsonObject? sessionEnded;
-        lock (_strategyLock) sessionEnded = _strategist.OnFrame(f, where?.Corner);
-        if (sessionEnded is not null)
+        FrameCalls frameCalls;
+        lock (_strategyLock) frameCalls = _strategist.OnFrame(f, where?.Corner);
+        if (frameCalls.EndedSession is { } sessionEnded)
         {
             var combo = previousCombo ?? f.Combo;
             // Shown and saved, but not spoken: the driver is already in the next session.
             Track(Task.Run(() => PublishDebriefAsync(sessionEnded, combo, speak: false)));
         }
+        foreach (var w in frameCalls.Warnings) EnqueueWarning(w);
+        if (frameCalls.StrategyCall is { } live) EnqueueStrategy(live, "strategy-live", LapMaxAge());
 
         if (_laps.Add(f) is { } lap)
         {
@@ -362,8 +364,7 @@ public sealed class EngineerSession
             return;
         }
 
-        foreach (var w in calls.Warnings)
-            Scheduler.Enqueue(new Utterance(w, SpeechPriority.Warning, "strategy:" + w, _clock(), TimeSpan.FromMinutes(3)));
+        foreach (var w in calls.Warnings) EnqueueWarning(w);
         if (calls.StrategyCall is { } call)
         {
             var pit = call.StartsWith("Box") || call.Contains("good to the end");
@@ -374,6 +375,9 @@ public sealed class EngineerSession
 
     /// <summary>A call about a lap is stale once the next lap is over: last completed lap time, else 2 minutes.</summary>
     private TimeSpan LapMaxAge() => TimeSpan.FromSeconds(_lastLapSeconds is > 0 ? _lastLapSeconds.Value : 120);
+
+    private void EnqueueWarning(string text) =>
+        Scheduler.Enqueue(new Utterance(text, SpeechPriority.Warning, "strategy:" + text, _clock(), TimeSpan.FromMinutes(3)));
 
     private void EnqueueStrategy(string text, string kind, TimeSpan maxAge)
     {

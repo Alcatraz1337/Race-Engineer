@@ -5,7 +5,7 @@ public sealed record StrategySettings
     /// <summary>Warn when estimated fuel laps drop below this.</summary>
     public float FuelLapsWarning { get; init; } = 2f;
     /// <summary>Warn when any tire's wear passes these levels (0 = new, 1 = gone).</summary>
-    public float[] TireWearWarnings { get; init; } = [0.7f, 0.85f];
+    public float[] TireWearWarnings { get; init; } = [0.5f, 0.7f];
     public int FuelAverageLaps { get; init; } = 3;
 
     /// <summary>Master switch for live strategy calls, radio check, automatic debrief and the overlay row.</summary>

@@ -10,13 +10,18 @@ public sealed record StrategySnapshot(int? Position, float? FuelLaps, string? Wo
 
 public sealed record LapCalls(IReadOnlyList<string> Warnings, string? StrategyCall);
 
+/// <summary>What one frame produced: an ended session (its debrief input), warnings, and at most one strategy call.</summary>
+public sealed record FrameCalls(JsonObject? EndedSession, IReadOnlyList<string> Warnings, string? StrategyCall);
+
 /// <summary>
 /// Composes the stint tracker and the pace, projection, position and wet analysers, and wraps the fuel/wear
-/// <see cref="StrategyMonitor"/>. Rules decide every call; at most one strategy call is spoken per completed lap.
+/// <see cref="StrategyMonitor"/>. Rules decide every call; at most <see cref="MaxStrategyCallsPerLap"/> strategy calls are spoken per lap, mid-lap and end-of-lap together.
 /// </summary>
 public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
 {
     private static readonly string[] TyreNames = ["Front-left", "Front-right", "Rear-left", "Rear-right"];
+    /// <summary>Strategy calls allowed per lap, live and lap-end combined. Warnings are not counted.</summary>
+    public const int MaxStrategyCallsPerLap = 2;
     private const int ConsistencyLaps = 4;
     private const float FadeRepeatStep = 0.1f;
     private const float SteadySlope = 0.1f;
@@ -33,13 +38,17 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     private readonly StintTracker _stint = new();
     private readonly PositionWatch _position = new(s);
     private readonly WetWatch _wet = new(s);
+    private readonly LiveWatch _live = new(s, tyreHotC);
+    // Live calls waiting for budget or for a better turn: (rank, text, key).
+    private readonly List<(int Rank, string Text, string Key)> _liveDue = [];
+    private int _callsThisLap;
     private List<Candidate> _carried = [];
     private ComboKey? _combo;
     private float? _raceTime;
     private int _cleanSinceDebrief;
     private int _stintId = 1;
     private float? _lastFadeSlope;
-    private bool _consistencySaid, _fuelProjectionSaid, _tyreProjectionSaid;
+    private bool _consistencySaid, _tyreProjectionSaid;
     private bool? _pitGood;
     private int? _pitBoxLap;
     private int? _boxLap;
@@ -92,10 +101,12 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     public int CleanLapsInSession => _stint.Laps.Count(l => l.Clean);
 
     /// <summary>
-    /// Non-null when this frame ended a session (combo change, or the race clock restarted: dropped by more than 30 s, or to under 5 s) that has
-    /// at least <see cref="StrategySettings.DebriefMinLaps"/> clean laps since the last debrief: that session's debrief input.
+    /// <see cref="FrameCalls.EndedSession"/> is non-null when this frame ended a session (combo change, or the race clock
+    /// restarted: dropped by more than 30 s, or to under 5 s) that has at least <see cref="StrategySettings.DebriefMinLaps"/>
+    /// clean laps since the last debrief: that session's debrief input. Live calls (tyre wear, heat, fuel) come from
+    /// <see cref="LiveWatch"/>; warnings are uncapped, other calls spend the per-lap budget one at a time, best rank first.
     /// </summary>
-    public JsonObject? OnFrame(TelemetryFrame f, int? corner)
+    public FrameCalls OnFrame(TelemetryFrame f, int? corner)
     {
         JsonObject? debrief = null;
         float? raceTime = f.RaceTime is > 0 ? f.RaceTime : null; // FM sends 0 outside races
@@ -117,7 +128,28 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         _stint.OnFrame(f, corner);
         _position.OnFrame(f, corner);
         _wet.OnFrame(f, corner);
-        return debrief;
+        if (!s.Enabled) return new FrameCalls(debrief, [], null);
+
+        var warnings = new List<string>();
+        foreach (var call in _live.OnFrame(f, _monitor.FuelLapsRemaining))
+        {
+            if (call.Warning) warnings.Add(call.Text);
+            else _liveDue.Add((0, call.Text, call.Key));
+        }
+        return new FrameCalls(debrief, warnings, TakeLiveCall());
+    }
+
+    /// <summary>
+    /// Takes the best-ranked waiting live call if the lap still has budget; the rest wait for the next check.
+    /// Another source (mid-lap position) adds its own entries to <c>_liveDue</c> before this runs.
+    /// </summary>
+    private string? TakeLiveCall()
+    {
+        if (_callsThisLap >= MaxStrategyCallsPerLap || _liveDue.Count == 0) return null;
+        var best = _liveDue.MinBy(c => c.Rank);
+        _liveDue.Remove(best);
+        _callsThisLap++;
+        return best.Text;
     }
 
     public LapCalls OnLapCompleted(CompletedLap lap, LapReport? report)
@@ -134,7 +166,10 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
             if (_skipNextRaceLap) _skipNextRaceLap = false;
             else _raceLapsCompleted = counted + 1;
         }
+        _live.OnLapCompleted();
         if (_stint.Stint != _stintId) NewStint();
+        var budget = MaxStrategyCallsPerLap - _callsThisLap;
+        _callsThisLap = 0;
         if (!s.Enabled) return new LapCalls(warnings, null);
 
         var fresh = new List<Candidate>();
@@ -142,7 +177,9 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (wetLine is not null) fresh.Add(new Candidate("wet", 2, wetLine, () => { }));
         if (stintLap.Clean && !stintLap.PitLap) fresh.AddRange(PaceAndProjectionCandidates(lap));
 
-        var pick = fresh.Concat(_carried.Where(c => fresh.All(n => n.Key != c.Key))).MinBy(c => c.Rank);
+        var pick = budget > 0
+            ? fresh.Concat(_carried.Where(c => fresh.All(n => n.Key != c.Key))).MinBy(c => c.Rank)
+            : null;
         _carried = fresh.Where(c => c != pick && c.Key != "position").ToList();
         pick?.Commit();
         return new LapCalls(warnings, pick?.Text);
@@ -237,6 +274,9 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         _wet.Reset();
         _carried = [];
         _cleanSinceDebrief = 0;
+        _live.Reset();
+        _liveDue.Clear();
+        _callsThisLap = 0;
         NewStint();
         return input;
     }
@@ -245,11 +285,13 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     {
         _stintId = _stint.Stint;
         _lastFadeSlope = null;
-        _consistencySaid = _fuelProjectionSaid = _tyreProjectionSaid = false;
+        _consistencySaid = _tyreProjectionSaid = false;
         _pitGood = null;
         _pitBoxLap = _boxLap = null;
         _boxThisLapSaid = false;
         _carried = [];
+        _live.NewStint();
+        _liveDue.Clear();
     }
 
     private (Projection Projection, PaceReading Pace) Read()
@@ -280,8 +322,6 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         }
         else
         {
-            if (projection.FuelLaps is { } fuel && fuel < s.ProjectionWarnLaps && fuel >= s.FuelLapsWarning && !_fuelProjectionSaid)
-                list.Add(new Candidate("fuel", 0, $"Fuel for {Laps((int)MathF.Floor(fuel))}.", () => _fuelProjectionSaid = true));
             if (projection is { WorstTyre: { } t, TyreLapsToLimit: { } laps } && laps <= s.ProjectionWarnLaps && !_tyreProjectionSaid)
             {
                 var n = (int)MathF.Round(laps);
