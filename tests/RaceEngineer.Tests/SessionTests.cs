@@ -64,6 +64,34 @@ public class SchedulerTests
     }
 
     [Fact]
+    public async Task Parked_only_waits_for_stop_even_without_map()
+    {
+        var speaker = new RecordingSpeaker();
+        var s = new AnnouncementScheduler(speaker);
+        s.Enqueue(new Utterance("debrief", SpeechPriority.Strategy, "debrief", DateTime.UtcNow, TimeSpan.FromMinutes(1), ParkedOnly: true));
+        for (var t = 0; t < 2000; t += 16) s.OnFrame(Frame(t, 100 + t / 100f), null);
+        await Task.Delay(30);
+        Assert.Empty(speaker.Said);
+
+        s.OnFrame(Frame(2016, 2, throttle: 0), null);
+        await Task.Delay(30);
+        Assert.Equal(["debrief"], speaker.Said);
+    }
+
+    [Fact]
+    public async Task Parked_only_does_not_block_other_calls()
+    {
+        var speaker = new RecordingSpeaker();
+        var s = new AnnouncementScheduler(speaker);
+        s.Enqueue(new Utterance("debrief", SpeechPriority.Strategy, "debrief", DateTime.UtcNow, TimeSpan.FromMinutes(1), ParkedOnly: true));
+        s.Enqueue(U("coach", SpeechPriority.Coach, "coach"));
+        s.OnFrame(Frame(0, 150), 2000);
+        await Task.Delay(30);
+        Assert.Equal(["coach"], speaker.Said);
+        Assert.Equal(1, s.PendingCount);
+    }
+
+    [Fact]
     public async Task Priority_replacement_and_staleness()
     {
         var now = DateTime.UtcNow;
@@ -376,10 +404,25 @@ public class SessionTests
     }
 
     [Fact]
+    public async Task Manual_debrief_after_auto_debrief_still_works()
+    {
+        var (session, clock, _, debriefs) = NewSession();
+        Feed(session, Laps(5));
+        clock.Now = clock.Now.AddSeconds(121);
+        session.Tick();
+        await AllDebriefs(session);
+        Assert.Single(debriefs);
+
+        Assert.NotNull(await session.RequestDebriefAsync(false));
+        Assert.Equal(2, debriefs.Count);
+        Assert.Null(await session.RequestDebriefAsync(true));
+    }
+
+    [Fact]
     public async Task Too_few_laps_gives_no_debrief()
     {
         var (session, _, _, debriefs) = NewSession();
-        Feed(session, Laps(2));
+        Feed(session, Laps(1));
         Assert.Null(await session.RequestDebriefAsync(false));
         Assert.Empty(debriefs);
     }

@@ -741,6 +741,16 @@ public class RaceStrategistTests
     }
 
     [Fact]
+    public void Clean_laps_in_session_survive_mark_debriefed()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        for (var n = 0; n < 3; n++) Run(r, n, raceTime: 150f * (n + 1));
+        r.MarkDebriefed();
+        Assert.Equal(0, r.CleanLapsSinceDebrief);
+        Assert.Equal(3, r.CleanLapsInSession);
+    }
+
+    [Fact]
     public void Rewind_of_seventeen_seconds_does_not_reset()
     {
         var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };

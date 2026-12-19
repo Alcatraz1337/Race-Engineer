@@ -49,6 +49,8 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
     public float? FuelLapsRemaining => _monitor.FuelLapsRemaining;
     /// <summary>Clean laps added since the last <see cref="MarkDebriefed"/> or session reset.</summary>
     public int CleanLapsSinceDebrief => _cleanSinceDebrief;
+    /// <summary>Clean laps in the current session history, regardless of earlier debriefs.</summary>
+    public int CleanLapsInSession => _stint.Laps.Count(l => l.Clean);
 
     /// <summary>
     /// Non-null when this frame ended a session (combo change, or the race clock restarted: dropped by more than 30 s, or to under 5 s) that has

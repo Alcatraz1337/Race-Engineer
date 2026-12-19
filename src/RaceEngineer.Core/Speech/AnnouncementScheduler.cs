@@ -23,7 +23,9 @@ public enum SpeechPriority
 }
 
 /// <param name="Kind">Only one pending message per kind (a newer coach message replaces an older one).</param>
-public sealed record Utterance(string Text, SpeechPriority Priority, string Kind, DateTime CreatedAt, TimeSpan MaxAge)
+/// <param name="ParkedOnly">Long lines (the debrief) that may only play when the car is parked or telemetry is idle.</param>
+public sealed record Utterance(string Text, SpeechPriority Priority, string Kind, DateTime CreatedAt, TimeSpan MaxAge,
+    bool ParkedOnly = false)
 {
     public bool IsStale(DateTime now) => now - CreatedAt > MaxAge;
 }
@@ -97,7 +99,7 @@ public sealed class AnnouncementScheduler(ISpeaker speaker, SchedulerSettings? s
         {
             _straightSinceMs = -1;
             if (f.SpeedKmh < _s.ParkedBelowKmh)
-                TrySpeak(_ => true); // stopped (pits, after the flag): any length is fine
+                TrySpeak(_ => true, parked: true); // stopped (pits, after the flag): any length is fine
             return;
         }
         if (_straightSinceMs < 0) _straightSinceMs = f.TimestampMs;
@@ -115,7 +117,7 @@ public sealed class AnnouncementScheduler(ISpeaker speaker, SchedulerSettings? s
     public void Tick()
     {
         if ((_now() - _lastFrameAt).TotalSeconds >= _s.IdleAfterS)
-            TrySpeak(_ => true);
+            TrySpeak(_ => true, parked: true);
     }
 
     /// <summary>Real audio length when the speaker has prepared it, otherwise an estimate.</summary>
@@ -131,7 +133,7 @@ public sealed class AnnouncementScheduler(ISpeaker speaker, SchedulerSettings? s
     /// <summary>Not ready while a preparing speaker is still synthesizing (we'd start late and talk into a corner).</summary>
     private bool Ready(Utterance u) => speaker is not IPreparingSpeaker p || p.PreparedDuration(u.Text) is not null;
 
-    private void TrySpeak(Func<Utterance, bool> fits)
+    private void TrySpeak(Func<Utterance, bool> fits, bool parked = false)
     {
         Utterance? next;
         lock (_lock)
@@ -139,7 +141,8 @@ public sealed class AnnouncementScheduler(ISpeaker speaker, SchedulerSettings? s
             if (_speaking || !Enabled) return;
             var now = _now();
             _queue.RemoveAll(u => u.IsStale(now));
-            next = _queue.OrderByDescending(u => u.Priority).ThenBy(u => u.CreatedAt).FirstOrDefault();
+            next = _queue.Where(u => parked || !u.ParkedOnly)
+                .OrderByDescending(u => u.Priority).ThenBy(u => u.CreatedAt).FirstOrDefault();
             if (next is null || !Ready(next) || !fits(next)) return;
             _queue.Remove(next);
             _speaking = true;

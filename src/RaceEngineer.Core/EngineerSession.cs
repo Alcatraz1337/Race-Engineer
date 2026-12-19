@@ -341,8 +341,8 @@ public sealed class EngineerSession
     }
 
     /// <summary>
-    /// Write a debrief of the session so far. Null when there is nothing to debrief: too few clean laps since the last
-    /// debrief, or an automatic request with strategy turned off.
+    /// Write a debrief of the session so far. Null when there is nothing to debrief: an automatic request with strategy
+    /// turned off or too few clean laps since the last debrief; a manual one needs at least one clean lap in the session.
     /// </summary>
     public async Task<Debrief?> RequestDebriefAsync(bool automatic)
     {
@@ -350,7 +350,10 @@ public sealed class EngineerSession
         JsonObject input;
         lock (_strategyLock)
         {
-            if (_strategist.CleanLapsSinceDebrief < _strategySettings.DebriefMinLaps) return null;
+            var enough = automatic
+                ? _strategist.CleanLapsSinceDebrief >= _strategySettings.DebriefMinLaps
+                : _strategist.CleanLapsInSession >= 1;
+            if (!enough) return null;
             input = _strategist.BuildDebriefInput();
         }
         var debrief = await PublishDebriefAsync(input, _currentCombo);
@@ -375,7 +378,7 @@ public sealed class EngineerSession
 
         Log.Info($"Debrief ({debrief.Source}): {debrief.Text}");
         Update(s => s with { Debrief = debrief.Text, DebriefSource = debrief.Source });
-        Scheduler.Enqueue(new Utterance(debrief.Text, SpeechPriority.Strategy, "debrief", _clock(), TimeSpan.FromMinutes(10)));
+        Scheduler.Enqueue(new Utterance(debrief.Text, SpeechPriority.Strategy, "debrief", _clock(), TimeSpan.FromMinutes(10), ParkedOnly: true));
         WriteDebrief(debrief, combo);
         DebriefReady?.Invoke(debrief);
         return debrief;
