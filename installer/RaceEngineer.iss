@@ -2,7 +2,7 @@
 ; self-contained into publish\app and passes the version in; ISCC.exe can also be run on it directly.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.1.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\publish\app"
@@ -55,6 +55,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignorevers
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{autoprograms}\{#AppName} Settings"; Filename: "{app}\{#AppExe}"; Parameters: "--settings"; Comment: "Open the RaceEngineer settings (AI provider and model, voice, overlay, HUD)"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Registry]
@@ -63,6 +64,7 @@ Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: s
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Parameters: "--settings"; Description: "Open settings (AI provider, model and key)"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
 // Settings, personal bests, recordings and the voice model live in %LOCALAPPDATA%\RaceEngineer, outside the
