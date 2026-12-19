@@ -100,7 +100,7 @@
                     <StackPanel x:Name="DebriefPanel" Visibility="Collapsed" Margin="0,7,0,0">
                         <TextBlock x:Name="DebriefLabel" Style="{StaticResource Label}" Text="DEBRIEF" />
                         <TextBlock x:Name="DebriefText" FontFamily="{StaticResource Cjk}" FontSize="12.5" Foreground="{StaticResource Ink}"
-                                   TextWrapping="Wrap" LineHeight="17" Margin="0,2,0,0" />
+                                   TextWrapping="Wrap" LineHeight="17" MaxHeight="153" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                     </StackPanel>
 
                     <!-- Car -->

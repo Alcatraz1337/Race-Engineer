@@ -22,12 +22,14 @@ public partial class OverlayWindow : Window
     private static readonly Brush Ink = Frozen(0xE8, 0xEE, 0xF2);
     private static readonly Brush Idle = Frozen(0x33, 0x44, 0x52);
 
+    private const int DebriefMaxChars = 360;
     private const int HotkeyToggle = 1, HotkeyInteract = 2, HotkeyRadioCheck = 3;
     private readonly OverlaySettings _settings;
     private readonly string? _radioCheckHotkey;
     private readonly TurnIndicator _turns;
     private IntPtr _hwnd;
     private bool _interactive;
+    private double? _dockedBottom;
 
     public event Action? DeletePersonalBestRequested;
     public event Action<double, double>? Moved;
@@ -53,10 +55,18 @@ public partial class OverlayWindow : Window
         if (IsHorizontal) ArrangeHorizontal();
         _turns = new TurnIndicator(TurnPanel, IsHorizontal);
         SourceInitialized += OnSourceInitialized;
+        SizeChanged += OnSizeChanged;
         MouseLeftButtonDown += (_, e) =>
         {
-            if (_interactive && e.ButtonState == MouseButtonState.Pressed) DragMove();
+            if (_interactive && e.ButtonState == MouseButtonState.Pressed)
+            {
+                _dockedBottom = null; // the driver moved it: stop pinning the bottom edge
+                DragMove();
+            }
         };
+        // Hotkeys register in SourceInitialized, which otherwise only fires on first Show: do it now so the
+        // radio-check hotkey works with Overlay.Enabled = false. It fires once; a later Show() doesn't repeat it.
+        new WindowInteropHelper(this).EnsureHandle();
     }
 
     public bool IsInteractive => _interactive;
@@ -67,8 +77,16 @@ public partial class OverlayWindow : Window
     {
         if (!IsVisible || !hud.IsVisible) return;
         Left = Math.Round(hud.Left + (hud.ActualWidth - ActualWidth) / 2);
-        Top = Math.Round(hud.Top - ActualHeight + 4);
+        _dockedBottom = hud.Top + 4;
+        Top = Math.Round(_dockedBottom.Value - ActualHeight);
         Moved?.Invoke(Left, Top);
+    }
+
+    /// <summary>Docked above the HUD, content growth (a debrief appearing) extends upwards so the bottom edge stays put.</summary>
+    private void OnSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_dockedBottom is { } bottom && IsHorizontal && e.HeightChanged)
+            Top = Math.Round(bottom - ActualHeight);
     }
 
     /// <summary>
@@ -177,7 +195,7 @@ public partial class OverlayWindow : Window
         var strategy = StrategyText(s.Strategy);
         StrategyRow.Text = strategy;
         StrategyRow.Visibility = strategy.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        DebriefText.Text = s.Debrief ?? "";
+        DebriefText.Text = s.Debrief is { Length: > DebriefMaxChars } d ? d[..DebriefMaxChars].TrimEnd() + "…" : s.Debrief ?? "";
         DebriefLabel.Text = s.DebriefSource is { Length: > 0 } src ? $"DEBRIEF · {src.ToUpperInvariant()}" : "DEBRIEF";
         DebriefPanel.Visibility = s.Debrief is null ? Visibility.Collapsed : Visibility.Visible;
 
