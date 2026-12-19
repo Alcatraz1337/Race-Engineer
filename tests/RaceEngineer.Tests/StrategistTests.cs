@@ -3,6 +3,7 @@ using RaceEngineer.Core;
 using RaceEngineer.Core.Analysis;
 using RaceEngineer.Core.Laps;
 using RaceEngineer.Core.Strategy;
+using Projection = RaceEngineer.Core.Strategy.Projection; // Analysis also has a Projection
 
 namespace RaceEngineer.Tests;
 
@@ -256,5 +257,82 @@ public class StintTrackerTests
         t.OnFrame(StrategyTestData.Frame(48, fuel: 0.9f), null);
         Assert.False(t.Complete(StrategyTestData.Lap(2, problems: ["teleport"]), null).PitLap);
         Assert.Equal(1, t.Stint);
+    }
+}
+
+public class ProjectionTests
+{
+    private static readonly StrategySettings S = new();
+
+    private static StintLap Wear(int n, float rl, bool clean = true) =>
+        PaceData.L(n, 90f, clean: clean) with { WearAtEnd = new TireQuad(rl / 2, rl / 2, rl, rl / 2) };
+
+    private static Projection Tyres(float rl1, float rl2, float rl3) =>
+        Projections.Project([Wear(1, rl1), Wear(2, rl2), Wear(3, rl3)], null, null, S);
+
+    private static Projection Known(float? fuelLaps, float? tyreLaps) => new(fuelLaps, 0, tyreLaps, null);
+
+    [Fact]
+    public void Tyre_laps_to_limit_from_wear_rate()
+    {
+        var p = Tyres(0.10f, 0.15f, 0.20f);
+        Assert.Equal(2, p.WorstTyre);
+        Assert.Equal(13f, p.TyreLapsToLimit!.Value, 0.01f);
+        Assert.Equal(0.05f, p.WearPerLap!.Value.RL, 0.001f);
+    }
+
+    [Fact]
+    public void Tyre_at_limit_gives_zero_laps()
+    {
+        var p = Tyres(0.70f, 0.80f, 0.90f);
+        Assert.Equal(0f, p.TyreLapsToLimit);
+    }
+
+    [Fact]
+    public void Fuel_laps()
+    {
+        var p = Projections.Project([], 0.05f, 0.4f, S);
+        Assert.Equal(8f, p.FuelLaps!.Value, 0.001f);
+    }
+
+    [Fact]
+    public void Good_to_end()
+    {
+        var call = Projections.PitWindow(Known(8, 13), 15, 20);
+        Assert.NotNull(call);
+        Assert.True(call!.GoodToEnd);
+    }
+
+    [Fact]
+    public void Box_lap_when_fuel_short()
+    {
+        var call = Projections.PitWindow(Known(6.5f, 13), 10, 20)!;
+        Assert.False(call.GoodToEnd);
+        Assert.Equal(16, call.BoxLap);
+        Assert.Equal("fuel", call.Reason);
+    }
+
+    [Fact]
+    public void Both_short()
+    {
+        var call = Projections.PitWindow(Known(4, 3), 10, 20)!;
+        Assert.Equal(13, call.BoxLap);
+        Assert.Equal("fuel and tyres", call.Reason);
+    }
+
+    [Fact]
+    public void Unknown_without_two_clean_laps()
+    {
+        var p = Projections.Project([Wear(1, 0.2f)], null, null, S);
+        Assert.Null(p.TyreLapsToLimit);
+        Assert.Null(p.WorstTyre);
+        Assert.Null(Projections.PitWindow(p, 1, 20));
+    }
+
+    [Fact]
+    public void Unclean_laps_do_not_count_for_wear_rate()
+    {
+        var p = Projections.Project([Wear(1, 0.10f), Wear(2, 0.90f, clean: false), Wear(3, 0.20f)], null, null, S);
+        Assert.Equal(0.05f, p.WearPerLap!.Value.RL, 0.001f);
     }
 }
