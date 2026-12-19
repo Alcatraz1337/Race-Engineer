@@ -55,7 +55,7 @@ public sealed class EngineerSession
     private readonly Func<DateTime> _clock;
     private readonly Lock _strategyLock = new();
     private bool _idleDebriefFired;
-    private float _lastSpeedKmh;
+    private volatile float _lastSpeedKmh;
     private const float ParkedKmh = 5f;
     private float? _lastLapSeconds;
     private readonly Lock _stateLock = new();

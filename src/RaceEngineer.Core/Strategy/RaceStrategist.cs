@@ -105,6 +105,9 @@ public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
         if (comboChanged || clockReset)
         {
             debrief = ResetSession();
+            // A new car/track is a new race: the race-start mark goes (a clock reset keeps it).
+            if (comboChanged) _raceLapsCompleted = null;
+            if (comboChanged) { _skipNextRaceLap = false; _lapsCompleted = 0; }
             _raceTime = null;
         }
         _combo = f.Combo;

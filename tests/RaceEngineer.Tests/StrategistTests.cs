@@ -887,6 +887,31 @@ public class RaceStrategistTests
     }
 
     [Fact]
+    public void Race_start_mark_clears_on_combo_change()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 15 };
+        r.OnFrame(StrategyTestData.Frame(0), null);
+        r.MarkRaceStart(moving: false);
+        Run(r, 0);
+        Assert.Equal(1, r.RaceLapsCompleted);
+        r.OnFrame(StrategyTestData.Frame(500_000, track: 2), null);
+        Assert.Null(r.RaceLapsCompleted);
+        Assert.Equal(1, r.Snapshot()!.RaceLap);
+        Assert.Equal(15, r.RaceLaps);
+    }
+
+    [Fact]
+    public void Race_start_mark_survives_race_clock_reset()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        r.OnFrame(StrategyTestData.Frame(0, raceTime: 600f), null);
+        r.MarkRaceStart(moving: false);
+        Run(r, 0, raceTime: 600f);
+        r.OnFrame(StrategyTestData.Frame(500_000, raceTime: 2f), null);
+        Assert.Equal(1, r.RaceLapsCompleted);
+    }
+
+    [Fact]
     public void Radio_check_says_one_lap()
     {
         var r = new RaceStrategist(new StrategySettings(), 105f);
