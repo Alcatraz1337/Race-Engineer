@@ -1,6 +1,8 @@
 using System.Numerics;
+using System.Text.Json.Nodes;
 using RaceEngineer.Core;
 using RaceEngineer.Core.Analysis;
+using RaceEngineer.Core.Coaching;
 using RaceEngineer.Core.Laps;
 using RaceEngineer.Core.Strategy;
 using Projection = RaceEngineer.Core.Strategy.Projection; // Analysis also has a Projection
@@ -35,7 +37,8 @@ internal static class StrategyTestData
         Frame(ms, position: position, tempC: tempC) with { TireCombinedSlip = new TireQuad(front, front, rear, rear) };
 
     public static CompletedLap Lap(int lapNumber, float lapTime = 90f, LapKind kind = LapKind.Flying,
-        string[]? problems = null, float? fuelStart = null, float? fuelEnd = null, float? wear = null)
+        string[]? problems = null, float? fuelStart = null, float? fuelEnd = null, float? wear = null,
+        TireQuad? wearQuad = null)
     {
         var trace = new LapTrace
         {
@@ -45,7 +48,7 @@ internal static class StrategyTestData
         {
             Trace = trace, Kind = kind, Problems = problems ?? [],
             FuelAtStart = fuelStart, FuelAtEnd = fuelEnd,
-            TireWearAtEnd = wear is { } w ? new TireQuad(w, w, w, w) : null,
+            TireWearAtEnd = wearQuad ?? (wear is { } w ? new TireQuad(w, w, w, w) : null),
         };
     }
 }
@@ -575,5 +578,253 @@ public class WetWatchTests
         Assert.Null(w.OnLapCompleted(1));
         w.OnFrame(Wet(0, 1), 5);
         Assert.Equal("Standing water at T5.", w.OnLapCompleted(1));
+    }
+}
+
+public class RaceStrategistTests
+{
+    private static LapReport Report(params (int Corner, float Loss)[] corners) => new()
+    {
+        Combo = new ComboKey("test", StrategyTestData.Car, 1), LapNumber = 1, LapTime = 90f, Kind = LapKind.Flying,
+        VsPrevious = new LapComparison(90f, 0, 0.5f,
+            corners.Select(c => new CornerComparison(c.Corner, c.Loss, null, 0f, null, 100f, 100f)).ToList()),
+    };
+
+    /// <summary>Feeds one frame (position/fuel/wear as at the lap end) and completes lap n.</summary>
+    private static LapCalls Run(RaceStrategist r, int n, float time = 90f, float fuelStep = 0.05f, float wearStep = 0.01f,
+        int? position = null, float? raceTime = null, LapReport? report = null, string[]? problems = null,
+        long msBase = 0, int track = 1)
+    {
+        var fuelStart = 1f - fuelStep * n;
+        var wear = 0.1f + wearStep * n;
+        var ms = msBase + n * 100_000L;
+        r.OnFrame(StrategyTestData.Frame(ms, lap: n, fuel: fuelStart - fuelStep, wear: wear, position: position,
+            raceTime: raceTime, track: track), null);
+        return r.OnLapCompleted(StrategyTestData.Lap(n, time, problems: problems, fuelStart: fuelStart,
+            fuelEnd: fuelStart - fuelStep, wear: wear), report);
+    }
+
+    [Fact]
+    public void One_strategy_call_per_lap_highest_rank_wins()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        r.OnFrame(StrategyTestData.Frame(0, position: 4), null);
+        for (var n = 0; n < 3; n++) Assert.Null(Run(r, n, 100f + 0.3f * n, position: 4).StrategyCall);
+
+        // Lap 3: position loss held for > 3 s, and the fade becomes visible at the same time.
+        r.OnFrame(StrategyTestData.Frame(300_000, lap: 3, position: 5), 2);
+        r.OnFrame(StrategyTestData.Frame(305_000, lap: 3, position: 5), 2);
+        var l3 = Run(r, 3, 100.9f, position: 5, msBase: 10_000);
+        Assert.Equal("Down to P5.", l3.StrategyCall);
+
+        var l4 = Run(r, 4, 101.2f, position: 5);
+        Assert.StartsWith("Pace down 3 tenths a lap since lap 1,", l4.StrategyCall);
+    }
+
+    [Fact]
+    public void Fade_does_not_repeat_unless_worse()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        var times = new List<float>();
+        var fades = new List<string>();
+        for (var n = 0; n < 12; n++)
+        {
+            times.Add(n <= 6 ? 100f + 0.3f * n : 101.8f + 1.2f * (n - 6));
+            var call = Run(r, n, times[n]).StrategyCall;
+            if (call is not null && call.StartsWith("Pace down")) fades.Add(call);
+            if (n == 6) Assert.Single(fades);
+        }
+        Assert.True(fades.Count >= 2);
+        Assert.NotEqual(fades[0], fades[1]);
+    }
+
+    [Fact]
+    public void Pit_window_repeats_only_when_box_lap_changes()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        var calls = Enumerable.Range(0, 6).Select(n => Run(r, n, fuelStep: 0.06f).StrategyCall).ToList();
+        Assert.Equal("Box in 15 laps, fuel won't make the end.", calls[0]);
+        Assert.Single(calls, c => c is not null && c.StartsWith("Box"));
+    }
+
+    [Fact]
+    public void Box_this_lap_when_zero_laps_to_box()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        // 0.06 used, 0.04 left: under one lap of fuel with 19 to go.
+        r.OnFrame(StrategyTestData.Frame(0, fuel: 0.04f), null);
+        var call = r.OnLapCompleted(StrategyTestData.Lap(0, fuelStart: 0.1f, fuelEnd: 0.04f), null);
+        Assert.Equal("Box this lap, fuel won't make the end.", call.StrategyCall);
+    }
+
+    [Fact]
+    public void Race_length_set_mid_race_applies_next_lap()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        for (var n = 0; n < 6; n++) Run(r, n, fuelStep: 0.06f);
+        r.RaceLaps = 10;
+        var call = Run(r, 6, fuelStep: 0.06f).StrategyCall;
+        Assert.Equal("Fuel and tyres good to the end.", call);
+    }
+
+    [Fact]
+    public void Unclean_laps_make_no_strategy_call_but_position_still_counts()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        var l = Run(r, 0, fuelStep: 0.06f, problems: ["rewind"]);
+        Assert.Null(l.StrategyCall);
+    }
+
+    [Fact]
+    public void Projection_without_race_length_warns_about_fuel_once()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        // 0.2 per lap; 0.5 left after lap 0 -> 2.5 laps: between FuelLapsWarning (2) and ProjectionWarnLaps (3).
+        r.OnFrame(StrategyTestData.Frame(0, fuel: 0.5f), null);
+        var c = r.OnLapCompleted(StrategyTestData.Lap(0, fuelStart: 0.7f, fuelEnd: 0.5f), null);
+        Assert.Equal("Fuel for 2 laps.", c.StrategyCall);
+        r.OnFrame(StrategyTestData.Frame(100_000, lap: 1, fuel: 0.45f), null);
+        Assert.Null(r.OnLapCompleted(StrategyTestData.Lap(1, fuelStart: 0.5f, fuelEnd: 0.45f), null).StrategyCall);
+    }
+
+    [Fact]
+    public void Disabled_keeps_monitor_warnings_only()
+    {
+        var r = new RaceStrategist(new StrategySettings { Enabled = false }, 105f) { RaceLaps = 20 };
+        r.OnFrame(StrategyTestData.Frame(0, fuel: 0.04f, position: 4), null);
+        var c = r.OnLapCompleted(StrategyTestData.Lap(0, fuelStart: 0.1f, fuelEnd: 0.04f), null);
+        Assert.NotEmpty(c.Warnings);
+        Assert.Null(c.StrategyCall);
+        Assert.Null(r.RadioCheck());
+        Assert.Null(r.Snapshot());
+    }
+
+    [Fact]
+    public void Radio_check_reads_known_parts()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        r.OnFrame(StrategyTestData.Frame(0, position: 4), null);
+        float[] rl = [0.465f, 0.52f];
+        float[] fuel = [0.625f, 0.575f];
+        for (var n = 0; n < 2; n++)
+        {
+            r.OnFrame(StrategyTestData.Frame(n * 100_000L, lap: n, fuel: fuel[n], position: 4), null);
+            r.OnLapCompleted(StrategyTestData.Lap(n, 90f, fuelStart: fuel[n] + 0.05f, fuelEnd: fuel[n],
+                wearQuad: new TireQuad(0.2f + 0.05f * n, 0.2f, rl[n], 0.2f)), null);
+        }
+        Assert.Equal("P4, fuel for 11 laps, rear-left at 52 percent, about 6 laps left in them, pace steady.",
+            r.RadioCheck());
+        var snap = r.Snapshot()!;
+        Assert.Equal(4, snap.Position);
+        Assert.Equal("Rear-left", snap.WorstTyre);
+    }
+
+    [Fact]
+    public void Radio_check_with_nothing_known_is_null()
+    {
+        Assert.Null(new RaceStrategist(new StrategySettings(), 105f).RadioCheck());
+    }
+
+    [Fact]
+    public void Race_clock_reset_returns_previous_session_debrief_input()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        for (var n = 0; n < 4; n++) Run(r, n, raceTime: 150f * (n + 1));
+        Assert.Equal(4, r.CleanLapsSinceDebrief);
+
+        var input = r.OnFrame(StrategyTestData.Frame(500_000, raceTime: 2f), null);
+        Assert.NotNull(input);
+        Assert.Equal(4, input!["laps"]!.GetValue<int>());
+        Assert.Null(r.RaceLaps);
+        Assert.Equal(0, r.CleanLapsSinceDebrief);
+        Assert.Equal(0, r.BuildDebriefInput()["laps"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void Unknown_race_time_does_not_reset_or_debrief()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        for (var n = 0; n < 4; n++) Run(r, n, raceTime: 150f * (n + 1));
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(500_000, raceTime: 0f), null));
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(500_016), null));
+        Assert.Equal(4, r.CleanLapsSinceDebrief);
+    }
+
+    [Fact]
+    public void Reset_with_too_few_clean_laps_gives_no_debrief_and_marked_debrief_is_not_repeated()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        for (var n = 0; n < 2; n++) Run(r, n, raceTime: 600f);
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(500_000, raceTime: 2f), null));
+
+        for (var n = 0; n < 4; n++) Run(r, n, raceTime: 600f);
+        r.MarkDebriefed();
+        Assert.Equal(0, r.CleanLapsSinceDebrief);
+        Assert.Null(r.OnFrame(StrategyTestData.Frame(900_000, raceTime: 2f), null));
+    }
+
+    [Fact]
+    public void Combo_change_resets()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 20 };
+        for (var n = 0; n < 4; n++) Run(r, n);
+        var input = r.OnFrame(StrategyTestData.Frame(500_000, track: 2), null);
+        Assert.Equal(4, input!["laps"]!.GetValue<int>());
+        Assert.Null(r.RaceLaps);
+        Assert.Equal(0, r.BuildDebriefInput()["laps"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void Frames_without_extended_fields_are_safe()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f);
+        for (var n = 0; n < 5; n++)
+        {
+            r.OnFrame(StrategyTestData.Frame(n * 100_000L, lap: n), 3);
+            var c = r.OnLapCompleted(StrategyTestData.Lap(n), null);
+            Assert.DoesNotContain("water", c.StrategyCall ?? "");
+        }
+        var input = r.BuildDebriefInput();
+        Assert.Empty(input["rearSliding"]!.AsArray());
+        Assert.Empty(input["kerbs"]!.AsArray());
+        Assert.Empty(input["wet"]!.AsArray());
+        Assert.Null(input["position"]);
+    }
+
+    [Fact]
+    public void Debrief_input_has_expected_keys()
+    {
+        var r = new RaceStrategist(new StrategySettings(), 105f) { RaceLaps = 12 };
+        for (var n = 0; n < 3; n++)
+        {
+            long t0 = n * 100_000L;
+            for (var i = 0; i < 12; i++)
+                r.OnFrame(StrategyTestData.Frame(t0 + i * 16, lap: n, position: 4, combinedSlip: null, kerb: 1f,
+                    puddle: n == 0 ? 0.5f : null) with { TireCombinedSlip = new TireQuad(1f, 1f, 3f, 3f) }, 8);
+            for (var i = 0; i < 12; i++)
+                r.OnFrame(StrategyTestData.Frame(t0 + 500 + i * 16, lap: n, position: 4)
+                    with { TireCombinedSlip = new TireQuad(1f, 1f, 1f, 1f) }, 2);
+            r.OnLapCompleted(StrategyTestData.Lap(n, 90f + n, fuelStart: 0.9f - 0.05f * n, fuelEnd: 0.85f - 0.05f * n),
+                Report((3, 0.4f), (5, 0.1f)));
+        }
+        var d = r.BuildDebriefInput();
+        foreach (var key in new[] { "laps", "cleanLaps", "bestLap", "lapTimes", "paceSlope", "fadeSinceLap", "pitStops",
+                     "position", "positionChanges", "mostTimeLost", "rearSliding", "frontSliding", "kerbs", "wet",
+                     "bigMoments", "fuelPerLap", "raceLaps" })
+            Assert.True(d.ContainsKey(key), key);
+
+        Assert.Equal(3, d["laps"]!.GetValue<int>());
+        Assert.Equal(3, d["cleanLaps"]!.GetValue<int>());
+        Assert.Equal(12, d["raceLaps"]!.GetValue<int>());
+        Assert.Equal(SpeechText.LapTime(90f), d["bestLap"]!["time"]!.GetValue<string>());
+        Assert.Equal(3, d["lapTimes"]!.AsArray().Count);
+        Assert.Equal("T3", d["mostTimeLost"]![0]!["corner"]!.GetValue<string>());
+        Assert.Equal(1.2f, d["mostTimeLost"]![0]!["timeLost"]!.GetValue<float>(), 0.01f);
+        Assert.Equal(["T8"], d["rearSliding"]!.AsArray().Select(x => x!.GetValue<string>()));
+        Assert.Empty(d["frontSliding"]!.AsArray());
+        Assert.Equal(["T8"], d["kerbs"]!.AsArray().Select(x => x!.GetValue<string>()));
+        Assert.Equal(["T8"], d["wet"]!.AsArray().Select(x => x!.GetValue<string>()));
+        Assert.Equal(4, d["position"]!["start"]!.GetValue<int>());
+        Assert.Equal(0.05f, d["fuelPerLap"]!.GetValue<float>(), 0.001f);
     }
 }

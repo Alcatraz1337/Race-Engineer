@@ -1,0 +1,289 @@
+using System.Text.Json.Nodes;
+using RaceEngineer.Core.Analysis;
+using RaceEngineer.Core.Coaching;
+using RaceEngineer.Core.Laps;
+
+namespace RaceEngineer.Core.Strategy;
+
+public sealed record StrategySnapshot(int? Position, float? FuelLaps, string? WorstTyre, float? TyreLapsToLimit,
+    float? PaceSlope, int? BoxLap);
+
+public sealed record LapCalls(IReadOnlyList<string> Warnings, string? StrategyCall);
+
+/// <summary>
+/// Composes the stint tracker and the pace, projection, position and wet analysers, and wraps the fuel/wear
+/// <see cref="StrategyMonitor"/>. Rules decide every call; at most one strategy call is spoken per completed lap.
+/// </summary>
+public sealed class RaceStrategist(StrategySettings s, float tyreHotC)
+{
+    private static readonly string[] TyreNames = ["Front-left", "Front-right", "Rear-left", "Rear-right"];
+    private const int ConsistencyLaps = 4;
+    private const float FadeRepeatStep = 0.1f;
+    private const float SteadySlope = 0.1f;
+    private const float SlideRatioOverMean = 1.25f;
+    private const float KerbFramesPerLap = 10f;
+    private const float RaceClockResetSeconds = 5f;
+
+    /// <summary>A possible call for this lap; <c>Commit</c> records it as spoken.</summary>
+    private sealed record Candidate(string Key, int Rank, string Text, Action Commit);
+
+    private StrategyMonitor _monitor = new(s);
+    private readonly StintTracker _stint = new();
+    private readonly PositionWatch _position = new(s);
+    private readonly WetWatch _wet = new(s);
+    private List<Candidate> _carried = [];
+    private ComboKey? _combo;
+    private float? _raceTime;
+    private int _cleanSinceDebrief;
+    private int _stintId = 1;
+    private float? _lastFadeSlope;
+    private bool _consistencySaid, _fuelProjectionSaid, _tyreProjectionSaid;
+    private bool? _pitGood;
+    private int? _pitBoxLap;
+    private int? _boxLap;
+
+    /// <summary>Race length in laps; cleared on session reset.</summary>
+    public int? RaceLaps { get; set; }
+    public float? FuelLapsRemaining => _monitor.FuelLapsRemaining;
+    /// <summary>Clean laps added since the last <see cref="MarkDebriefed"/> or session reset.</summary>
+    public int CleanLapsSinceDebrief => _cleanSinceDebrief;
+
+    /// <summary>
+    /// Non-null when this frame ended a session (combo change, or the race clock dropped by more than 5 s) that has
+    /// at least <see cref="StrategySettings.DebriefMinLaps"/> clean laps since the last debrief: that session's debrief input.
+    /// </summary>
+    public JsonObject? OnFrame(TelemetryFrame f, int? corner)
+    {
+        JsonObject? debrief = null;
+        float? raceTime = f.RaceTime is > 0 ? f.RaceTime : null; // FM sends 0 outside races
+        var comboChanged = _combo is { } c && c != f.Combo;
+        var clockReset = _raceTime is { } prev && raceTime is { } cur && prev - cur > RaceClockResetSeconds;
+        if (comboChanged || clockReset)
+        {
+            debrief = ResetSession();
+            _raceTime = null;
+        }
+        _combo = f.Combo;
+        if (raceTime is not null) _raceTime = raceTime;
+
+        _monitor.OnFrame(f);
+        _stint.OnFrame(f, corner);
+        _position.OnFrame(f, corner);
+        _wet.OnFrame(f, corner);
+        return debrief;
+    }
+
+    public LapCalls OnLapCompleted(CompletedLap lap, LapReport? report)
+    {
+        // Every lap goes through every tracker so per-lap state never carries into the next lap.
+        var stintLap = _stint.Complete(lap, report);
+        var warnings = _monitor.OnLapCompleted(lap);
+        var positionLine = _position.OnLapCompleted(lap, report);
+        var wetLine = _wet.OnLapCompleted(lap.Trace.LapNumber);
+        if (stintLap.Clean) _cleanSinceDebrief++;
+        if (_stint.Stint != _stintId) NewStint();
+        if (!s.Enabled) return new LapCalls(warnings, null);
+
+        var fresh = new List<Candidate>();
+        if (positionLine is not null) fresh.Add(new Candidate("position", 1, positionLine, () => { }));
+        if (wetLine is not null) fresh.Add(new Candidate("wet", 2, wetLine, () => { }));
+        if (stintLap.Clean && !stintLap.PitLap) fresh.AddRange(PaceAndProjectionCandidates(lap));
+
+        var pick = fresh.Concat(_carried.Where(c => fresh.All(n => n.Key != c.Key))).MinBy(c => c.Rank);
+        _carried = fresh.Where(c => c != pick && c.Key != "position").ToList();
+        pick?.Commit();
+        return new LapCalls(warnings, pick?.Text);
+    }
+
+    /// <summary>A short status line for the driver on demand; null when disabled or nothing is known.</summary>
+    public string? RadioCheck()
+    {
+        if (!s.Enabled) return null;
+        var (projection, pace) = Read();
+        var parts = new List<string>();
+        if (_position.Position is { } p) parts.Add($"P{p}");
+        if (FuelLapsRemaining is { } fuel) parts.Add($"fuel for {(int)MathF.Floor(fuel)} laps");
+        if (projection.WorstTyre is { } t && projection.TyreLapsToLimit is { } left
+            && _stint.CurrentStint.LastOrDefault(l => l.WearAtEnd is not null)?.WearAtEnd is { } wear)
+            parts.Add($"{TyreNames[t].ToLowerInvariant()} at {MathF.Round(Wear(wear, t) * 100)} percent, about {(int)MathF.Round(left)} laps left in them");
+        if (pace.Slope is { } slope)
+            parts.Add(MathF.Abs(slope) < SteadySlope ? "pace steady"
+                : slope > 0 ? $"pace down {SpeechText.Gap(slope)} a lap" : $"pace up {SpeechText.Gap(slope)} a lap");
+        if (parts.Count == 0) return null;
+        return char.ToUpperInvariant(parts[0][0]) + string.Join(", ", parts)[1..] + ".";
+    }
+
+    public StrategySnapshot? Snapshot()
+    {
+        if (!s.Enabled) return null;
+        var (projection, pace) = Read();
+        return new StrategySnapshot(_position.Position, FuelLapsRemaining,
+            projection.WorstTyre is { } t ? TyreNames[t] : null, projection.TyreLapsToLimit, pace.Slope, _boxLap);
+    }
+
+    public void MarkDebriefed() => _cleanSinceDebrief = 0;
+
+    /// <summary>Everything the debrief needs about the session so far; shape is read by the rule and AI debriefers.</summary>
+    public JsonObject BuildDebriefInput()
+    {
+        var all = _stint.Laps;
+        var clean = all.Where(l => l.Clean).ToList();
+        var (_, pace) = Read();
+        var best = clean.Count == 0 ? null : clean.MinBy(l => l.LapTime);
+
+        var lost = clean.SelectMany(l => l.Report?.Primary?.Corners ?? [])
+            .GroupBy(c => c.Number).Select(g => (Corner: g.Key, Loss: g.Sum(c => c.TimeDelta)))
+            .Where(x => x.Loss > 0).OrderByDescending(x => x.Loss).Take(3).ToList();
+        var (rear, front) = SlidingCorners(clean);
+
+        return new JsonObject
+        {
+            ["laps"] = all.Count,
+            ["cleanLaps"] = clean.Count,
+            ["bestLap"] = best is null ? null : new JsonObject { ["lap"] = best.LapNumber + 1, ["time"] = SpeechText.LapTime(best.LapTime) },
+            ["lapTimes"] = Array(clean.Select(l => SpeechText.LapTime(l.LapTime))),
+            ["paceSlope"] = MathF.Round(pace.Slope ?? 0f, 2),
+            ["fadeSinceLap"] = pace.FadeSinceLap + 1,
+            ["pitStops"] = Array(_stint.PitStopLaps.Select(l => l + 1)),
+            ["position"] = _position.StartPosition is { } start
+                ? new JsonObject { ["start"] = start, ["end"] = _position.Position } : null,
+            ["positionChanges"] = new JsonArray(_position.History.Select(c => (JsonNode)new JsonObject
+            {
+                ["lap"] = c.LapNumber + 1, ["from"] = c.From, ["to"] = c.To, ["corner"] = c.Corner is { } n ? $"T{n}" : null,
+            }).ToArray()),
+            ["mostTimeLost"] = new JsonArray(lost.Select(x => (JsonNode)new JsonObject
+            {
+                ["corner"] = $"T{x.Corner}", ["timeLost"] = MathF.Round(x.Loss, 1),
+            }).ToArray()),
+            ["rearSliding"] = Array(rear),
+            ["frontSliding"] = Array(front),
+            ["kerbs"] = Array(KerbCorners(clean)),
+            ["wet"] = Array(_wet.WetCorners.Select(c => $"T{c}")),
+            ["bigMoments"] = new JsonArray(all.SelectMany(l => l.BigMomentCorners.Select(c => (JsonNode)new JsonObject
+            {
+                ["lap"] = l.LapNumber + 1, ["corner"] = c is { } n ? $"T{n}" : null,
+            })).ToArray()),
+            ["fuelPerLap"] = _monitor.FuelPerLap is { } per ? MathF.Round(per, 2) : null,
+            ["raceLaps"] = RaceLaps,
+        };
+    }
+
+    private JsonObject? ResetSession()
+    {
+        var input = s.Enabled && _cleanSinceDebrief >= s.DebriefMinLaps ? BuildDebriefInput() : null;
+        _monitor = new StrategyMonitor(s);
+        _stint.Reset();
+        _position.Reset();
+        _wet.Reset();
+        _carried = [];
+        _cleanSinceDebrief = 0;
+        RaceLaps = null;
+        NewStint();
+        return input;
+    }
+
+    private void NewStint()
+    {
+        _stintId = _stint.Stint;
+        _lastFadeSlope = null;
+        _consistencySaid = _fuelProjectionSaid = _tyreProjectionSaid = false;
+        _pitGood = null;
+        _pitBoxLap = _boxLap = null;
+        _carried = [];
+    }
+
+    private (Projection Projection, PaceReading Pace) Read()
+    {
+        var stint = _stint.CurrentStint;
+        return (Projections.Project(stint, _monitor.FuelPerLap, null, s), PaceTrend.Analyze(stint, s, tyreHotC));
+    }
+
+    private List<Candidate> PaceAndProjectionCandidates(CompletedLap lap)
+    {
+        var list = new List<Candidate>();
+        var stint = _stint.CurrentStint;
+        var projection = Projections.Project(stint, _monitor.FuelPerLap, lap.FuelAtEnd, s);
+        var pace = PaceTrend.Analyze(stint, s, tyreHotC);
+
+        if (RaceLaps is > 0 and var raceLaps)
+        {
+            var call = Projections.PitWindow(projection, lap.Trace.LapNumber + 1, raceLaps);
+            _boxLap = call?.BoxLap;
+            if (call is not null && PitCallChanged(call))
+                list.Add(new Candidate("pit", 0, PitText(call, lap.Trace.LapNumber + 1),
+                    () => { _pitGood = call.GoodToEnd; _pitBoxLap = call.BoxLap; }));
+        }
+        else
+        {
+            if (projection.FuelLaps is { } fuel && fuel < s.ProjectionWarnLaps && fuel >= s.FuelLapsWarning && !_fuelProjectionSaid)
+                list.Add(new Candidate("fuel", 0, $"Fuel for {(int)MathF.Floor(fuel)} laps.", () => _fuelProjectionSaid = true));
+            if (projection is { WorstTyre: { } t, TyreLapsToLimit: { } laps } && laps <= s.ProjectionWarnLaps && !_tyreProjectionSaid)
+            {
+                var n = (int)MathF.Round(laps);
+                list.Add(new Candidate("tyre", 0, $"{TyreNames[t]} reaches the limit in about {n} {(n == 1 ? "lap" : "laps")}.",
+                    () => _tyreProjectionSaid = true));
+            }
+        }
+
+        if (pace is { Fading: true, Slope: { } slope } && (_lastFadeSlope is not { } last || slope >= last + FadeRepeatStep))
+            list.Add(new Candidate("fade", 3, FadeText(pace, slope), () => _lastFadeSlope = slope));
+        else if (pace.Consistent && !pace.Fading && !_consistencySaid)
+            list.Add(new Candidate("consistency", 4,
+                $"{ConsistencyLaps} laps within {SpeechText.Gap(Spread(stint))}, good rhythm.", () => _consistencySaid = true));
+        return list;
+    }
+
+    private bool PitCallChanged(PitCall call) =>
+        call.GoodToEnd ? _pitGood != true : _pitGood != false || _pitBoxLap != call.BoxLap;
+
+    private static string PitText(PitCall call, int lapsCompleted)
+    {
+        if (call.GoodToEnd) return "Fuel and tyres good to the end.";
+        var n = call.BoxLap!.Value - lapsCompleted;
+        return $"{(n <= 0 ? "Box this lap" : $"Box in {n} laps")}, {call.Reason} won't make the end.";
+    }
+
+    private static string FadeText(PaceReading pace, float slope)
+    {
+        var axle = pace.RearAxle ? "rears" : "fronts";
+        var head = $"Pace down {SpeechText.Gap(slope)} a lap since lap {pace.FadeSinceLap + 1}";
+        return pace.Cause switch
+        {
+            FadeCause.Overheating => $"{head}, {axle} overheating.",
+            FadeCause.Sliding or FadeCause.Wear => $"{head}, {axle} are going off.",
+            _ => $"{head}.",
+        };
+    }
+
+    /// <summary>Lap-time spread of the last few flying laps of the stint (the same laps the consistency check uses).</summary>
+    private static float Spread(IReadOnlyList<StintLap> stint)
+    {
+        var times = stint.Where((l, i) => l.Clean && l.Kind == LapKind.Flying && !l.PitLap && !(i == 0 && l.Stint > 1))
+            .TakeLast(ConsistencyLaps).Select(l => l.LapTime).ToList();
+        return times.Count == 0 ? 0f : times.Max() - times.Min();
+    }
+
+    private static float Wear(TireQuad w, int tyre) => tyre switch { 0 => w.FL, 1 => w.FR, 2 => w.RL, _ => w.RR };
+
+    private static (List<string> Rear, List<string> Front) SlidingCorners(List<StintLap> clean)
+    {
+        List<string> Over(Func<StintLap, float?> session, Func<CornerFrameStats, float> axle)
+        {
+            var sessionMean = clean.Select(session).Where(v => v is not null).Select(v => v!.Value).DefaultIfEmpty(0f).Average();
+            if (sessionMean <= 0) return [];
+            return clean.SelectMany(l => l.Corners).GroupBy(kv => kv.Key)
+                .Select(g => (Corner: g.Key, Mean: g.Average(kv => axle(kv.Value))))
+                .Where(x => x.Mean >= sessionMean * SlideRatioOverMean)
+                .OrderByDescending(x => x.Mean).Take(3).Select(x => $"T{x.Corner}").ToList();
+        }
+        return (Over(l => l.RearSlip, c => c.MeanRearSlip), Over(l => l.FrontSlip, c => c.MeanFrontSlip));
+    }
+
+    private static List<string> KerbCorners(List<StintLap> clean) =>
+        clean.SelectMany(l => l.Corners).GroupBy(kv => kv.Key)
+            .Select(g => (Corner: g.Key, PerLap: (float)g.Sum(kv => kv.Value.KerbFrames) / g.Count()))
+            .Where(x => x.PerLap >= KerbFramesPerLap)
+            .OrderByDescending(x => x.PerLap).Take(3).Select(x => $"T{x.Corner}").ToList();
+
+    private static JsonArray Array<T>(IEnumerable<T> items) => new(items.Select(i => JsonValue.Create(i)).ToArray<JsonNode?>());
+}
