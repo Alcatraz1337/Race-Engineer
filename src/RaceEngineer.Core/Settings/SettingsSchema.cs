@@ -88,9 +88,9 @@ public static class SettingsSchema
         [
             new("Voice", [
                 F("Speech.Enabled", "Speak calls", FieldKind.Toggle),
-                F("Speech.Engine", "Engine", FieldKind.Choice, "Kokoro sounds natural and runs on the CPU; the Windows voice needs no download.") with
+                F("Speech.Engine", "Engine", FieldKind.Choice, "Kokoro sounds natural and runs on the CPU; the Windows voice needs no download; online voices come from the Vercel AI Gateway and fall back to the local voice when offline.") with
                 {
-                    Choices = [new("kokoro", "Kokoro (neural, CPU)"), new("windows", "Windows built-in voice")],
+                    Choices = [new("kokoro", "Kokoro (neural, CPU)"), new("windows", "Windows built-in voice"), new("online", "Online (Vercel AI Gateway)")],
                 },
                 F("Speech.KokoroSpeakerId", "Kokoro voice", FieldKind.Choice) with
                 {
@@ -102,6 +102,29 @@ public static class SettingsSchema
             new("Radio", [
                 F("Speech.RadioEffect", "Radio effect", FieldKind.Toggle, "Band-limited, slightly crunchy team-radio sound."),
                 F("Speech.RadioBeep", "Radio beeps", FieldKind.Toggle, "Chirp before each call and a click after."),
+            ]),
+            new("Online voice", [
+                F("Speech.OnlineModel", "Model", FieldKind.Choice, "Any AI Gateway speech model id works; edit config.json for one not listed. Uses AI_GATEWAY_API_KEY, or the key saved on the AI page when it points at the gateway.") with
+                {
+                    Choices =
+                    [
+                        new("openai/tts-1", "OpenAI TTS-1"),
+                        new("openai/tts-1-hd", "OpenAI TTS-1 HD"),
+                        new("elevenlabs/eleven-flash-v2.5", "ElevenLabs Flash v2.5 (low latency)"),
+                        new("elevenlabs/eleven-v3", "ElevenLabs v3"),
+                        new("google/gemini-3.8-flash-tts", "Gemini 3.8 Flash TTS"),
+                        new("google/gemini-3.8-flash-lite-tts", "Gemini 3.8 Flash-Lite TTS"),
+                        new("microsoft/mai-voice-2.1-flash", "MAI-Voice-2.1 Flash"),
+                        new("inworld/inworld-tts-2-flash", "Inworld TTS-2 Flash"),
+                        new("mistral/voxtral-mini-tts-3", "Voxtral TTS 3"),
+                        new("spacexai/grok-tts", "Grok TTS"),
+                        new("fish-audio/s2.1-pro", "Fish Audio S2.1 Pro"),
+                    ],
+                },
+                F("Speech.OnlineVoice", "Voice", FieldKind.Text, "Depends on the model. OpenAI: alloy, ash, echo, fable, nova, onyx, sage, shimmer. Empty = the model's default."),
+                F("Speech.OnlineInstructions", "Speaking style", FieldKind.Text, "Optional, for models that take directions, e.g. \"calm, clipped race engineer on team radio\"."),
+                F("Speech.OnlineTimeoutSeconds", "Timeout", FieldKind.Number, "Slower replies use the local voice instead.") with { Min = 1, Max = 60, Unit = "s" },
+                F("Speech.OnlineBaseUrl", "Gateway URL", FieldKind.Text),
             ]),
             new("Kokoro model", [
                 F("Speech.KokoroModelDir", "Model folder", FieldKind.Folder, "Empty = the default folder in the data directory."),

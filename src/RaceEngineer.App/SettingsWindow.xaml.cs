@@ -326,9 +326,14 @@ public partial class SettingsWindow : Window
 
     private FrameworkElement ChoiceControl(SettingField f)
     {
+        var current = Text(f.Path);
+        // A value set in config.json that the list doesn't have (e.g. another speech model) stays selectable.
+        var choices = f.Choices is { } list && !string.IsNullOrEmpty(current) && list.All(c => c.Value != current)
+            ? [.. list, new Choice(current, current)]
+            : f.Choices;
         var box = new ComboBox
         {
-            ItemsSource = f.Choices, DisplayMemberPath = nameof(Choice.Label), SelectedValuePath = nameof(Choice.Value),
+            ItemsSource = choices, DisplayMemberPath = nameof(Choice.Label), SelectedValuePath = nameof(Choice.Value),
             SelectedValue = Text(f.Path), HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         box.SelectionChanged += (_, _) =>
@@ -732,9 +737,10 @@ public partial class SettingsWindow : Window
             try
             {
                 var speech = EngineerConfig.FromJson(_root).Speech with { Enabled = true };
+                var speechKey = EngineerConfig.ResolveSpeechApiKey(_keyEdit switch { null => _savedKey, "" => null, var k => k }, Text("Ai.BaseUrl"), speech.OnlineBaseUrl);
                 await Task.Run(async () =>
                 {
-                    var speaker = SpeakerFactory.Create(speech, Log.Info);
+                    var speaker = SpeakerFactory.Create(speech, Log.Info, speechKey);
                     try
                     {
                         Dispatcher.Invoke(() => status.Text = "Speaking…");

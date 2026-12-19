@@ -121,7 +121,7 @@ internal static class Program
         var tts = opts.Flag("tts");
         var speed = opts.Double("speed", tts ? 1 : 0);
         IReferenceStore store = opts.Flag("db") ? new SqliteReferenceStore(AppPaths.Database) : new InMemoryReferenceStore();
-        ISpeaker speaker = tts ? SpeakerFactory.Create(config.Speech, Console.WriteLine) : new ConsoleSpeaker();
+        ISpeaker speaker = tts ? SpeakerFactory.Create(config.Speech, Console.WriteLine, config.GetSpeechApiKey()) : new ConsoleSpeaker();
         var coach = BuildCoach(config, opts.Flag("ai"));
 
         var session = new EngineerSession(ForzaMotorsportSource.FromRecording(path, speed), store, coach, speaker, config);
@@ -216,7 +216,7 @@ internal static class Program
     {
         if (string.IsNullOrWhiteSpace(text)) text = "1:48.3, 4 tenths off your best. Lost it into T4, braked 15m early, brake later.";
         var config = EngineerConfig.Load();
-        var speaker = SpeakerFactory.Create(config.Speech, Console.WriteLine);
+        var speaker = SpeakerFactory.Create(config.Speech, Console.WriteLine, config.GetSpeechApiKey());
         Console.WriteLine($"Display: {text}\nSpoken:  {SpeechText.ForSpeech(text)}");
         var sw = Stopwatch.StartNew();
         if (speaker is KokoroSpeaker k)

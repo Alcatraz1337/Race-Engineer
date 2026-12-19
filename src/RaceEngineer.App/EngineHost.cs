@@ -31,7 +31,7 @@ public sealed class EngineHost : IDisposable
     public void Start()
     {
         Config = EngineerConfig.Load();
-        _speaker = new DeferredSpeaker(Config.Speech, Config.Scheduler.SecondsPerChar);
+        _speaker = new DeferredSpeaker(Config.Speech, Config.Scheduler.SecondsPerChar, Config.GetSpeechApiKey());
         var coach = new FallbackCoach(new AiCoach(_http, Config.Ai, Config.GetApiKey), new RuleCoach(),
             TimeSpan.FromSeconds(Config.Ai.TimeoutSeconds), Log.Warn);
 
@@ -115,10 +115,10 @@ public sealed class DeferredSpeaker : IPreparingSpeaker, IDisposable
     private readonly Task<ISpeaker> _inner;
     private readonly float _secondsPerChar;
 
-    public DeferredSpeaker(SpeechSettings settings, float secondsPerChar)
+    public DeferredSpeaker(SpeechSettings settings, float secondsPerChar, string? speechApiKey = null)
     {
         _secondsPerChar = secondsPerChar;
-        _inner = Task.Run(() => SpeakerFactory.Create(settings, Log.Info));
+        _inner = Task.Run(() => SpeakerFactory.Create(settings, Log.Info, speechApiKey));
     }
 
     public async Task SpeakAsync(string text, CancellationToken ct) => await (await _inner).SpeakAsync(text, ct);

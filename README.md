@@ -87,6 +87,8 @@ A live gauge strip centred near the bottom of the screen (tray menu "HUD"; dragg
 
 The engineer speaks English through Kokoro (on CPU), with a team-radio effect: a two-tone chirp, a band-limited and
 slightly crunchy voice, and a squelch click at the end. If Kokoro can't load, the built-in Windows English voice is used.
+With `Speech.Engine` = `online` the voice comes from a Vercel AI Gateway speech model instead, using `AI_GATEWAY_API_KEY` or
+the saved AI key when the AI base URL is the gateway; on any failure it uses the local voice and retries a minute later.
 
 ## Building the installer
 
@@ -140,7 +142,10 @@ one. Corner detection and comparison thresholds live in the config's `Analysis` 
 | `Ai.Model` | default `anthropic/claude-haiku-5.5` (via Vercel AI Gateway) |
 | `Ai.MaxOutputTokens` / `Ai.Temperature` | default 150 / 0.4; `null` temperature = not sent (some reasoning models reject it) |
 | `Ai.TimeoutSeconds` | default 4; on timeout the rule-based line is used |
-| `Speech.Engine` | `kokoro` (default) or `windows` (built-in voice, less memory) |
+| `Speech.Engine` | `kokoro` (default), `windows` (built-in voice, less memory) or `online` (Vercel AI Gateway speech models; falls back to the local voice when offline) |
+| `Speech.OnlineModel` / `OnlineVoice` | gateway speech model and voice, default `openai/tts-1` / `onyx`; any speech model id works (ElevenLabs, Gemini TTS, MAI-Voice, Grok…) |
+| `Speech.OnlineInstructions` | optional speaking-style directions for models that take them |
+| `Speech.OnlineTimeoutSeconds` | slower replies use the local voice instead, default 8 |
 | `Speech.KokoroSpeakerId` | 0 maple (US female, default), 1 sol (US female), 2 vale (British female) |
 | `Speech.Volume` / `Speech.Speed` | volume 0–1 / speaking speed |
 | `Speech.RadioEffect` | team-radio voice filter, default `true` |

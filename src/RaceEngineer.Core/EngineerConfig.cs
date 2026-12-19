@@ -13,8 +13,18 @@ namespace RaceEngineer.Core;
 public sealed record SpeechSettings
 {
     public bool Enabled { get; init; } = true;
-    /// <summary>"kokoro" (sherpa-onnx, CPU) or "windows" (built-in voices).</summary>
+    /// <summary>"kokoro" (sherpa-onnx, CPU), "windows" (built-in voices) or "online" (Vercel AI Gateway speech models).</summary>
     public string Engine { get; init; } = "kokoro";
+    /// <summary>AI Gateway speech model, e.g. openai/tts-1, elevenlabs/eleven-flash-v2.5, google/gemini-3.8-flash-tts.</summary>
+    public string OnlineModel { get; init; } = "openai/tts-1";
+    /// <summary>Voice name; depends on the model (OpenAI: alloy, ash, echo, fable, nova, onyx, sage, shimmer). Empty = model default.</summary>
+    public string OnlineVoice { get; init; } = "onyx";
+    /// <summary>Optional speaking-style directions for models that take them (tone, pacing).</summary>
+    public string OnlineInstructions { get; init; } = "";
+    /// <summary>Gateway root; the chat URL ("…/v1") is accepted too.</summary>
+    public string OnlineBaseUrl { get; init; } = GatewaySpeechClient.DefaultBaseUrl;
+    /// <summary>Slower replies fall back to the local voice.</summary>
+    public double OnlineTimeoutSeconds { get; init; } = 8;
     /// <summary>0–1.</summary>
     public float Volume { get; init; } = 0.9f;
     /// <summary>Kokoro v1.1 English voices: 0 maple (US female), 1 sol (US female), 2 vale (GB female).</summary>
@@ -135,6 +145,22 @@ public sealed record EngineerConfig
             return env;
         return string.IsNullOrWhiteSpace(savedKey) ? null : savedKey;
     }
+
+    /// <summary>
+    /// Key for the online voice (AI Gateway speech): AI_GATEWAY_API_KEY, else the saved AI key when the coach uses the same host.
+    /// </summary>
+    public string? GetSpeechApiKey() => ResolveSpeechApiKey(GetSavedApiKey(), Ai.BaseUrl, Speech.OnlineBaseUrl);
+
+    public static string? ResolveSpeechApiKey(string? savedKey, string aiBaseUrl, string speechBaseUrl)
+    {
+        var env = Environment.GetEnvironmentVariable("AI_GATEWAY_API_KEY");
+        if (!string.IsNullOrWhiteSpace(env)) return env;
+        return !string.IsNullOrWhiteSpace(savedKey) && SameHost(aiBaseUrl, speechBaseUrl) ? savedKey : null;
+    }
+
+    private static bool SameHost(string a, string b) =>
+        Uri.TryCreate(a, UriKind.Absolute, out var ua) && Uri.TryCreate(string.IsNullOrWhiteSpace(b) ? GatewaySpeechClient.DefaultBaseUrl : b, UriKind.Absolute, out var ub)
+        && string.Equals(ua.Host, ub.Host, StringComparison.OrdinalIgnoreCase);
 
     public static bool ApiKeyFromEnvironment => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AI_GATEWAY_API_KEY"));
 
