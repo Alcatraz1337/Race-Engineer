@@ -22,8 +22,9 @@ public partial class OverlayWindow : Window
     private static readonly Brush Ink = Frozen(0xE8, 0xEE, 0xF2);
     private static readonly Brush Idle = Frozen(0x33, 0x44, 0x52);
 
-    private const int HotkeyToggle = 1, HotkeyInteract = 2;
+    private const int HotkeyToggle = 1, HotkeyInteract = 2, HotkeyRadioCheck = 3;
     private readonly OverlaySettings _settings;
+    private readonly string? _radioCheckHotkey;
     private readonly TurnIndicator _turns;
     private IntPtr _hwnd;
     private bool _interactive;
@@ -34,10 +35,13 @@ public partial class OverlayWindow : Window
     /// <summary>Hotkeys are registered here but act on every overlay window, so the app decides what they do.</summary>
     public event Action? ToggleHotkeyPressed;
     public event Action? InteractHotkeyPressed;
+    public event Action? RadioCheckHotkeyPressed;
 
-    public OverlayWindow(OverlaySettings settings)
+    /// <param name="radioCheckHotkey">Registered only when not null (the strategist is off otherwise).</param>
+    public OverlayWindow(OverlaySettings settings, string? radioCheckHotkey = null)
     {
         _settings = settings;
+        _radioCheckHotkey = radioCheckHotkey;
         InitializeComponent();
         Left = settings.Left;
         Top = settings.Top;
@@ -74,7 +78,7 @@ public partial class OverlayWindow : Window
     private void ArrangeHorizontal()
     {
         Frame.Width = 840;
-        foreach (var e in new FrameworkElement[] { LapSection, CornerSection, RadioSection, FuelSection, TurnPanel, Status, InteractPanel })
+        foreach (var e in new FrameworkElement[] { LapSection, CornerSection, RadioSection, DebriefPanel, StrategyRow, FuelSection, TurnPanel, Status, InteractPanel })
             ((Panel)e.Parent).Children.Remove(e);
         Body.Children.Clear();
         Body.Margin = new Thickness(12, 8, 12, 8);
@@ -94,10 +98,14 @@ public partial class OverlayWindow : Window
         FuelSection.MinWidth = 52;
         Place(top, FuelSection, 6);
         Body.Children.Add(top);
+        // Strategy parts ride in the strip, one compact line under the fuel/corner columns.
+        StrategyRow.Margin = new Thickness(0, 6, 0, 0);
+        Body.Children.Add(StrategyRow);
 
         Body.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Rule"), Margin = new Thickness(0, 7, 0, 6) });
         Advice.LineHeight = 18;
         Body.Children.Add(RadioSection);
+        Body.Children.Add(DebriefPanel);
         Status.Margin = new Thickness(0, 5, 0, 0);
         Body.Children.Add(Status);
         InteractPanel.Orientation = Orientation.Horizontal;
@@ -166,9 +174,30 @@ public partial class OverlayWindow : Window
         Fuel.Text = s.FuelLaps is { } f ? f.ToString(f < 10 ? "0.0" : "0") : "—";
         Fuel.Foreground = s.FuelLaps is < 2f ? Amber : Ink;
 
+        var strategy = StrategyText(s.Strategy);
+        StrategyRow.Text = strategy;
+        StrategyRow.Visibility = strategy.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        DebriefText.Text = s.Debrief ?? "";
+        DebriefLabel.Text = s.DebriefSource is { Length: > 0 } src ? $"DEBRIEF · {src.ToUpperInvariant()}" : "DEBRIEF";
+        DebriefPanel.Visibility = s.Debrief is null ? Visibility.Collapsed : Visibility.Visible;
+
         _turns.Set(s.CurrentCorner, s.CornerCount, s.CornerDeltas);
 
         Status.Text = s.Combo is null ? s.Status : $"{s.Status} · {s.Combo}";
+    }
+
+    /// <summary>"P3 · fuel 8.5 laps · FL 12 laps · pace +0.12 s/lap · box L14"; known parts only, empty when there is no snapshot.</summary>
+    internal static string StrategyText(RaceEngineer.Core.Strategy.StrategySnapshot? s)
+    {
+        if (s is null) return "";
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var parts = new List<string>();
+        if (s.Position is { } p) parts.Add($"P{p}");
+        if (s.FuelLaps is { } f) parts.Add(string.Create(inv, $"fuel {f:0.#} laps"));
+        if (s.TyreLapsToLimit is { } t) parts.Add(string.Create(inv, $"{(s.WorstTyre is { Length: > 0 } w ? w + " " : "tyre ")}{t:0.#} laps"));
+        if (s.PaceSlope is { } d) parts.Add(string.Create(inv, $"pace {d:+0.00;-0.00;+0.00} s/lap"));
+        if (s.BoxLap is { } b) parts.Add($"box L{b}");
+        return string.Join(" · ", parts);
     }
 
     private static void SetDelta(TextBlock tb, float? delta)
@@ -203,6 +232,7 @@ public partial class OverlayWindow : Window
         HwndSource.FromHwnd(_hwnd)!.AddHook(WndProc);
         Register(HotkeyToggle, _settings.ToggleHotkey);
         Register(HotkeyInteract, _settings.InteractHotkey);
+        if (!string.IsNullOrWhiteSpace(_radioCheckHotkey)) Register(HotkeyRadioCheck, _radioCheckHotkey);
     }
 
     private void Register(int id, string spec)
@@ -220,6 +250,7 @@ public partial class OverlayWindow : Window
             {
                 case HotkeyToggle: ToggleHotkeyPressed?.Invoke(); break;
                 case HotkeyInteract: InteractHotkeyPressed?.Invoke(); break;
+                case HotkeyRadioCheck: RadioCheckHotkeyPressed?.Invoke(); break;
             }
             handled = true;
         }
@@ -230,6 +261,7 @@ public partial class OverlayWindow : Window
     {
         UnregisterHotKey(_hwnd, HotkeyToggle);
         UnregisterHotKey(_hwnd, HotkeyInteract);
+        UnregisterHotKey(_hwnd, HotkeyRadioCheck);
         base.OnClosed(e);
     }
 

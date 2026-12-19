@@ -174,7 +174,7 @@ public static class SettingsSchema
                 F("Hud.TyreHot", "Tyres hot above", FieldKind.Number) with { Min = 0, Max = 200, Unit = "°C", NeedsWindowRebuild = true },
             ]),
         ]),
-        new("strategy", "Strategy", "Fuel and tyre-wear warnings",
+        new("strategy", "Strategy", "Race strategist, fuel and tyre warnings",
         [
             new("Warnings", [
                 F("Strategy.FuelLapsWarning", "Fuel warning below", FieldKind.Number) with { Min = 0, Max = 20, Unit = "laps" },
@@ -192,7 +192,7 @@ public static class SettingsSchema
                 F("Strategy.PositionHoldSeconds", "Position change must hold for", FieldKind.Number) with { Min = 0, Max = 30, Unit = "s" },
                 F("Strategy.PuddleDepth", "Puddle depth that counts as wet", FieldKind.Number) with { Min = 0, Max = 1 },
                 F("Strategy.WetRepeatLaps", "Repeat a wet warning after", FieldKind.Integer) with { Min = 1, Max = 50, Unit = "laps" },
-                F("Strategy.RadioCheckHotkey", "Radio check hotkey", FieldKind.Hotkey),
+                F("Strategy.RadioCheckHotkey", "Radio check hotkey", FieldKind.Hotkey, "Click the box and press the new combination.") with { NeedsWindowRebuild = true },
             ]),
             new("Debrief", [
                 F("Strategy.DebriefAfterSeconds", "Debrief after a pause of", FieldKind.Integer) with { Min = 30, Max = 3600, Unit = "s" },

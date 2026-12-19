@@ -115,17 +115,18 @@ public partial class App : Application
     /// <summary>Overlay and HUD read their settings once, so a settings change rebuilds them.</summary>
     private void CreateWindows(EngineerConfig config)
     {
-        _overlay = new OverlayWindow(config.Overlay);
+        _overlay = new OverlayWindow(config.Overlay, config.Strategy.Enabled ? config.Strategy.RadioCheckHotkey : null);
         _overlay.DeletePersonalBestRequested += () => _engine!.Session?.DeleteCurrentPersonalBest();
         _overlay.Moved += (x, y) => _engine!.SaveConfig(c => c with { Overlay = c.Overlay with { Left = x, Top = y } });
         _overlay.HotkeyFailed += spec =>
         {
             Log.Warn($"Hotkey {spec} unavailable (in use by another app?)");
             Dispatcher.BeginInvoke(() => _tray?.ShowBalloonTip(6000, "RaceEngineer",
-                $"Hotkey {spec} is taken by another program. Pick another one in Settings → Overlay.", Forms.ToolTipIcon.Warning));
+                $"Hotkey {spec} is taken by another program. Pick another one in Settings → Overlay or Strategy.", Forms.ToolTipIcon.Warning));
         };
         _overlay.ToggleHotkeyPressed += ToggleAllOverlays;
         _overlay.InteractHotkeyPressed += ToggleInteractive;
+        _overlay.RadioCheckHotkeyPressed += () => _engine!.Session?.RadioCheck();
         if (_lastState is not null) _overlay.Apply(_lastState);
         if (config.Overlay.Enabled) _overlay.Show();
 
@@ -153,7 +154,8 @@ public partial class App : Application
     {
         var config = change.Config;
         var old = _engine!.Config;
-        if (change.RebuildWindows || old.Overlay.ToggleHotkey != config.Overlay.ToggleHotkey || old.Overlay.InteractHotkey != config.Overlay.InteractHotkey)
+        if (change.RebuildWindows || old.Overlay.ToggleHotkey != config.Overlay.ToggleHotkey || old.Overlay.InteractHotkey != config.Overlay.InteractHotkey
+            || old.Strategy.RadioCheckHotkey != config.Strategy.RadioCheckHotkey || old.Strategy.Enabled != config.Strategy.Enabled)
         {
             _overlay?.Close();
             _hud?.Close();
@@ -222,6 +224,8 @@ public partial class App : Application
         _hudItem = new Forms.ToolStripMenuItem("HUD", null, (_, _) => ToggleHud()) { Checked = _engine.Config.Hud.Enabled };
         menu.Items.Add(_hudItem);
         menu.Items.Add(new Forms.ToolStripMenuItem("Overlay interactive (drag / delete PB)", null, (_, _) => ToggleInteractive()));
+        menu.Items.Add("Race length…", null, (_, _) => AskRaceLength());
+        menu.Items.Add("Debrief now", null, (_, _) => _ = _engine!.Session?.RequestDebriefAsync(false));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("AI coach settings…", null, (_, _) => OpenSettings("ai"));
         menu.Items.Add("Open config file", null, (_, _) => Open("notepad.exe", AppPaths.Config));
@@ -238,6 +242,23 @@ public partial class App : Application
             ContextMenuStrip = menu,
         };
         _tray.DoubleClick += (_, _) => OpenSettings();
+    }
+
+    /// <summary>Tray "Race length…": laps in this race, empty = unknown. Feeds the strategist's pit window.</summary>
+    private void AskRaceLength()
+    {
+        var session = _engine!.Session;
+        if (session is null)
+        {
+            _tray?.ShowBalloonTip(4000, "RaceEngineer", "The engine isn't running yet.", Forms.ToolTipIcon.Warning);
+            return;
+        }
+        var answer = Microsoft.VisualBasic.Interaction.InputBox("Race length in laps for this race (empty = unknown)", "RaceEngineer",
+            session.RaceLaps?.ToString() ?? "");
+        // Cancel and OK-with-empty both return ""; both mean "unknown".
+        if (string.IsNullOrWhiteSpace(answer)) { session.RaceLaps = null; return; }
+        if (int.TryParse(answer.Trim(), out var laps) && laps > 0) session.RaceLaps = laps;
+        else _tray?.ShowBalloonTip(4000, "RaceEngineer", $"\"{answer.Trim()}\" isn't a number of laps.", Forms.ToolTipIcon.Warning);
     }
 
     private void ToggleSpeech()

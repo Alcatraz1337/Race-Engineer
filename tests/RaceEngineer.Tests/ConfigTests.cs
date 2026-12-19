@@ -6,6 +6,21 @@ public class ConfigTests
 {
     private static string TempPath() => Path.Combine(Path.GetTempPath(), $"re-cfg-{Guid.NewGuid():N}.json");
 
+    [Fact]
+    public void Strategy_page_declares_every_strategy_setting()
+    {
+        var page = RaceEngineer.Core.Settings.SettingsSchema.Pages.Single(p => p.Id == "strategy");
+        var fields = page.Groups.SelectMany(g => g.Fields).ToDictionary(f => f.Path);
+        foreach (var prop in typeof(RaceEngineer.Core.Strategy.StrategySettings).GetProperties())
+            Assert.True(fields.ContainsKey("Strategy." + prop.Name), $"Strategy.{prop.Name} has no field on the strategy page");
+
+        var hotkey = fields["Strategy.RadioCheckHotkey"];
+        Assert.Equal(RaceEngineer.Core.Settings.FieldKind.Hotkey, hotkey.Kind);
+        Assert.True(hotkey.NeedsWindowRebuild);
+        Assert.Equal(RaceEngineer.Core.Settings.FieldKind.Toggle, fields["Strategy.Enabled"].Kind);
+        Assert.Equal("Race strategist, fuel and tyre warnings", page.Subtitle);
+    }
+
     [Theory]
     [InlineData(58)]
     [InlineData(-1)]
