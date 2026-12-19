@@ -19,6 +19,10 @@ public sealed record SpeechSettings
     /// <summary>Kokoro v1.1 English voices: 0 maple (US female), 1 sol (US female), 2 vale (GB female).</summary>
     public int KokoroSpeakerId { get; init; } = 0;
     public float Speed { get; init; } = 1.1f;
+    /// <summary>Band-limited, slightly crunchy radio sound.</summary>
+    public bool RadioEffect { get; init; } = true;
+    /// <summary>Chirp before each call and a click after.</summary>
+    public bool RadioBeep { get; init; } = true;
     /// <summary>Model folder; empty = %LOCALAPPDATA%\RaceEngineer\models\kokoro-int8-multi-lang-v1_1.</summary>
     public string KokoroModelDir { get; init; } = "";
     public int CpuThreads { get; init; } = 2;

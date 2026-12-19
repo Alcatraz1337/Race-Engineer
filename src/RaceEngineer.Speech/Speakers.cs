@@ -143,7 +143,7 @@ public sealed class KokoroSpeaker : IPreparingSpeaker, IDisposable
                 lock (_ttsLock)
                 {
                     var audio = Load().Generate(text, _settings.Speed, _settings.KokoroSpeakerId);
-                    var samples = audio.Samples;
+                    var samples = RadioEffect.Apply(audio.Samples, SampleRate, _settings.RadioEffect, _settings.RadioBeep);
                     audio.Dispose(); // has Dispose() but doesn't implement IDisposable
                     ScheduleUnload();
                     return samples;
@@ -228,12 +228,33 @@ public sealed class WindowsSpeaker : ISpeaker, IDisposable
             var ms = new MemoryStream();
             await ras.AsStreamForRead().CopyToAsync(ms, ct);
             ms.Position = 0;
-            await AudioPlayer.PlayAsync(new WaveFileReader(ms), _settings.Volume, ct);
+            using var reader = new WaveFileReader(ms);
+            var (samples, rate) = ReadMono(reader);
+            samples = RadioEffect.Apply(samples, rate, _settings.RadioEffect, _settings.RadioBeep);
+            await AudioPlayer.PlayAsync(samples, rate, _settings.Volume, ct);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>Decodes the synthesized WAV to mono float samples (averaging channels).</summary>
+    private static (float[] Samples, int Rate) ReadMono(WaveFileReader reader)
+    {
+        var provider = reader.ToSampleProvider();
+        var channels = provider.WaveFormat.Channels;
+        var all = new List<float>();
+        var buffer = new float[provider.WaveFormat.SampleRate * channels];
+        int n;
+        while ((n = provider.Read(buffer.AsSpan())) > 0)
+            for (var i = 0; i + channels <= n; i += channels)
+            {
+                float sum = 0;
+                for (var c = 0; c < channels; c++) sum += buffer[i + c];
+                all.Add(sum / channels);
+            }
+        return (all.ToArray(), provider.WaveFormat.SampleRate);
     }
 
     public void Dispose() => _synth.Dispose();

@@ -29,4 +29,12 @@ public class ConfigTests
 
     [Fact]
     public void Default_voice_is_english() => Assert.Equal(0, new SpeechSettings().KokoroSpeakerId);
+
+    [Fact]
+    public void Radio_settings_default_on()
+    {
+        var s = new SpeechSettings();
+        Assert.True(s.RadioEffect);
+        Assert.True(s.RadioBeep);
+    }
 }
