@@ -38,7 +38,7 @@ public static class AudioPlayer
 }
 
 /// <summary>
-/// Kokoro (sherpa-onnx) on CPU. Model: kokoro-int8-multi-lang-v1_1 (~170 MB on disk).
+/// Kokoro (sherpa-onnx) on CPU, English voices. Model: kokoro-int8-multi-lang-v1_1 (~170 MB on disk).
 /// Recent phrases are cached, so repeated warnings play instantly.
 /// </summary>
 public sealed class KokoroSpeaker : IPreparingSpeaker, IDisposable
@@ -62,7 +62,9 @@ public sealed class KokoroSpeaker : IPreparingSpeaker, IDisposable
         var model = new[] { "model.int8.onnx", "model.onnx" }.Select(f => Path.Combine(dir, f)).FirstOrDefault(File.Exists)
                     ?? throw new FileNotFoundException($"Kokoro model not found in {dir}. Run: RaceEngineer.Cli download-tts");
         string P(string f) => Path.Combine(dir, f);
-        var lexicons = new[] { "lexicon-zh.txt" }.Select(P).Where(File.Exists);
+        // English lexicon first (British for vale, id 2); the Chinese one only helps with stray CJK.
+        var english = settings.KokoroSpeakerId == 2 ? "lexicon-gb-en.txt" : "lexicon-us-en.txt";
+        var lexicons = new[] { english, "lexicon-zh.txt" }.Select(P).Where(File.Exists);
         var fsts = new[] { "date-zh.fst", "number-zh.fst" }.Select(P).Where(File.Exists);
 
         var config = new OfflineTtsConfig();
@@ -206,11 +208,11 @@ public sealed class WindowsSpeaker : ISpeaker, IDisposable
     public WindowsSpeaker(SpeechSettings settings)
     {
         _settings = settings;
-        var zh = Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices
-            .FirstOrDefault(v => v.Language.StartsWith("zh-CN", StringComparison.OrdinalIgnoreCase) && v.Gender == Windows.Media.SpeechSynthesis.VoiceGender.Male)
-            ?? Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices
-                .FirstOrDefault(v => v.Language.StartsWith("zh", StringComparison.OrdinalIgnoreCase));
-        if (zh is not null) _synth.Voice = zh;
+        var voices = Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices;
+        var en = new[] { "en-GB", "en-US", "en" }
+            .Select(lang => voices.FirstOrDefault(v => v.Language.StartsWith(lang, StringComparison.OrdinalIgnoreCase)))
+            .FirstOrDefault(v => v is not null);
+        if (en is not null) _synth.Voice = en;
         _synth.Options.SpeakingRate = Math.Clamp(settings.Speed, 0.5, 3.0);
         VoiceName = _synth.Voice.DisplayName;
     }

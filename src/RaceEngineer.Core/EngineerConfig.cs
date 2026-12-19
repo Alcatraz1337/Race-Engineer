@@ -16,8 +16,8 @@ public sealed record SpeechSettings
     public string Engine { get; init; } = "kokoro";
     /// <summary>0–1.</summary>
     public float Volume { get; init; } = 0.9f;
-    /// <summary>Kokoro v1.1 speaker id: 3–57 Chinese female, 58–102 Chinese male. See README.</summary>
-    public int KokoroSpeakerId { get; init; } = 58;
+    /// <summary>Kokoro v1.1 English voices: 0 maple (US female), 1 sol (US female), 2 vale (GB female).</summary>
+    public int KokoroSpeakerId { get; init; } = 0;
     public float Speed { get; init; } = 1.1f;
     /// <summary>Model folder; empty = %LOCALAPPDATA%\RaceEngineer\models\kokoro-int8-multi-lang-v1_1.</summary>
     public string KokoroModelDir { get; init; } = "";
@@ -94,7 +94,14 @@ public sealed record EngineerConfig
             fresh.Save(path);
             return fresh;
         }
-        return JsonSerializer.Deserialize<EngineerConfig>(File.ReadAllText(path), Json) ?? new EngineerConfig();
+        var config = JsonSerializer.Deserialize<EngineerConfig>(File.ReadAllText(path), Json) ?? new EngineerConfig();
+        // The engineer speaks English now; ids 3+ are Kokoro's Chinese voices.
+        if (config.Speech.KokoroSpeakerId is < 0 or > 2)
+        {
+            config = config with { Speech = config.Speech with { KokoroSpeakerId = 0 } };
+            config.Save(path);
+        }
+        return config;
     }
 
     public void Save(string? path = null) => File.WriteAllText(path ?? AppPaths.Config, JsonSerializer.Serialize(this, Json));
