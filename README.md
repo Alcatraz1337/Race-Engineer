@@ -68,6 +68,20 @@ A live gauge strip centred near the bottom of the screen (tray menu "HUD"; dragg
 The engineer speaks English through Kokoro (on CPU), with a team-radio effect: a two-tone chirp, a band-limited and
 slightly crunchy voice, and a squelch click at the end. If Kokoro can't load, the built-in Windows English voice is used.
 
+## Building the installer
+
+```powershell
+winget install JRSoftware.InnoSetup      # once
+.\installer\build-installer.ps1          # tests, self-contained publish, then the installer
+```
+
+Output: `publish\installer\RaceEngineer-Setup-<version>.exe` (~60 MB; users don't need .NET installed). The version
+comes from `Directory.Build.props`, or pass `-Version 1.2.0`. The installer installs per user by default (no admin
+prompt), adds a Start menu shortcut, and optionally a desktop shortcut and start-with-Windows. Upgrades install over the
+old version; uninstall asks before deleting `%LOCALAPPDATA%\RaceEngineer`. Keep the `AppId` in
+`installer\RaceEngineer.iss` unchanged between releases. The installer is unsigned, so Windows SmartScreen will warn
+until it is code-signed.
+
 ## Testing without the game
 
 ```powershell
